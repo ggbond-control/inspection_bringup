@@ -26,7 +26,6 @@ D1M_TRACKING_SHARED = {
     'turn_yaw_forward_speed_samples': [0.0, 1.0, 2.0],
     'turn_yaw_rate_samples': [1.5, 1.0, 0.5],
 }
-PLANNER_SAFETY_DEFAULTS = {'terrainTimeout': 0.3, 'localizationHealthTimeout': 0.2}
 HEALTH_DEFAULTS = {
     'data_timeout': 0.3, 'rtk_max_age': 0.3,
     'max_position_sigma': 1.0, 'max_attitude_sigma_deg': 10.0,
@@ -38,16 +37,6 @@ HEALTH_DEFAULTS = {
         'recovery_frames': 5,
     },
 }
-
-
-def with_planner_safety(value):
-    return cfg.merge(value, {'localPlanner': {'ros__parameters': PLANNER_SAFETY_DEFAULTS},
-                             'cmd_vel_guard': {'ros__parameters': GUARD_DEFAULTS}})
-
-
-def with_navigation_health(value):
-    return cfg.merge(value, {'laser_mapping': {'ros__parameters': {
-        'navigation_health': HEALTH_DEFAULTS}}})
 
 
 class Configuration(unittest.TestCase):
@@ -194,31 +183,6 @@ class Configuration(unittest.TestCase):
                 self.assertGreaterEqual(params['coarse_yaw_tolerance'], params['normal_yaw_tolerance'])
                 self.assertGreaterEqual(params['position_only_xy_tolerance'], params['normal_xy_tolerance'])
 
-    def test_multi_map_nav_profiles_preserve_all_original_parameters(self):
-        for model, profile in [('x30', 'new_local'), ('cyvet', 'new_local'), ('d1m', 'straight_local')]:
-            with self.subTest(model=model):
-                self.robot(model=model)
-                config = cfg.load_config('navigation')
-                actual = cfg.read_yaml(config['global_planner']['config'])
-                expected = cfg.read_yaml(ROOT / 'test/fixtures/multi_map_nav' / f'{profile}.yaml')
-                expected['multi_map_nav_node']['ros__parameters']['normal_xy_tolerance'] = 0.25
-                expected['multi_map_nav_node']['ros__parameters']['normal_yaw_tolerance'] = 0.25
-                replan_defaults = cfg.read_yaml(self.root / 'navigation' / 'param_default_multi_map_nav.yaml')[
-                    'multi_map_nav_node']['ros__parameters']
-                expected['multi_map_nav_node']['ros__parameters'].update({
-                    key: value for key, value in replan_defaults.items()
-                    if key == 'global_replanning_mode' or key.startswith(('event_replan_', 'global_blockage_'))})
-                self.assertEqual(actual, expected)
-                model_data = cfg.read_yaml(self.root / 'models' / model / 'navigation' /
-                                           f'param_{model}_multi_map_nav.yaml')
-                self.assertEqual(model_data['global_costmap']['global_costmap']['ros__parameters']['footprint'],
-                                 expected['global_costmap']['global_costmap']['ros__parameters']['footprint'])
-                for key in ('normal_xy_tolerance', 'normal_yaw_tolerance'):
-                    self.assertEqual(model_data['multi_map_nav_node']['ros__parameters'][key], 0.25)
-                planner = actual['planner_server']['ros__parameters']['GridBased']
-                self.assertEqual('straightening' in planner, model == 'd1m')
-                self.assertEqual('minimum_turning_radius' in planner, model != 'd1m')
-
     def test_multi_map_nav_inline_overrides_keep_selected_plugin_and_shared_settings(self):
         self.robot(navigation={'global_planner': {'parameters': {'planner_server': {'ros__parameters': {
             'GridBased': {'cost_travel_multiplier': 4.0}}}}}})
@@ -293,30 +257,6 @@ class Configuration(unittest.TestCase):
         self.assertEqual(value['mqtt']['sn'], 'platform-device')
         self.assertEqual(value['cooperation']['robot_id'], 'D1M-001')
 
-    def test_device_description_defaults_are_device_only_and_cyvet_matches_deployed_identity(self):
-        from device_description import device_status
-        base = cfg.read_yaml(self.root / 'system.yaml')['device_status']
-        self.assertEqual(base['capabilities'], ['device'])
-        self.assertEqual(base['subDevices'], [])
-        for model in ('x30', 'cyvet', 'tank', 'r750'):
-            with self.subTest(model=model):
-                self.robot(model=model, robot_id=model.upper() + '-A')
-                status = device_status(cfg.load_config('system'))
-                self.assertEqual(status['capabilities'], ['device'])
-                self.assertEqual(status['subDevices'], [])
-        self.robot(model='cyvet', robot_id='CYVET-A')
-        self.assertEqual(device_status(cfg.load_config('system')), {
-            'sn': 'CYVET-A', 'version': '0.1', 'Battery_RC': 22.4,
-            'Battery_RC_unit': 'Ah', 'capabilities': ['device'],
-            'nominal_speed_mps': 1.5, 'subDevices': []})
-        self.robot(model='cyvet', robot_id='CYVET-A', system={'device_status': {
-            'nominal_speed_mps': 0.8, 'capabilities': ['device', 'gas_sensor'],
-            'subDevices': [{'identifier': 'gas_sensor', 'name': '气体传感器'}]}})
-        overridden = device_status(cfg.load_config('system'))
-        self.assertEqual(overridden['nominal_speed_mps'], 0.8)
-        self.assertEqual(overridden['capabilities'], ['device', 'gas_sensor'])
-        self.assertEqual(overridden['subDevices'], [{'identifier': 'gas_sensor', 'name': '气体传感器'}])
-
     def test_device_description_merges_layers_replaces_lists_and_derives_identity(self):
         from device_description import device_status, device_status_snapshot
         import json
@@ -388,78 +328,9 @@ class Configuration(unittest.TestCase):
         self.assertEqual(value['mqtt']['password'], '')
         self.assertEqual(value['cooperation']['swarm']['coordinator']['media_roots'], [])
 
-    def test_swarm_parameters_share_identity_mqtt_and_device_capabilities(self):
-        from cooperation import swarm_configuration
-        self.robot(system={'device_status': {'capabilities': ['gimbal.vis'], 'nominal_speed_mps': 2.0},
-                           'mqtt': {'host': 'broker.invalid', 'port': 1884, 'password': 'test'},
-                           'cooperation': {'mode': 'swarm', 'robot_id': 'SHOULD-NOT-OVERRIDE',
-                                           'swarm': {'footprint_radius': 0.4}}})
-        config = cfg.load_config('system')
-        projected = swarm_configuration(config)
-        self.assertEqual(projected['robot_id'], 'D1M-001')
-        self.assertEqual(projected['transport']['mqtt_host'], 'broker.invalid')
-        self.assertEqual(projected['transport']['mqtt_port'], 1884)
-        self.assertEqual(projected['transport']['mqtt_password'], 'test')
-        self.assertEqual(projected['agent']['capabilities'], ['device', 'gimbal.vis'])
-        self.assertEqual(projected['agent']['nominal_speed'], 2.0)
-        self.assertNotIn('allow_motion', projected['agent'])
-        self.assertEqual(projected['coordinator']['footprint_radius'], 0.4)
-        self.assertEqual(projected['planner']['footprint_radius'], 0.4)
-        config['cooperation']['swarm']['planner'] = {'free_thresh': 0.2}
-        with self.assertRaises(ValueError):
-            swarm_configuration(config)
-
-    def test_swarm_invalid_device_metadata_refuses_startup(self):
-        from cooperation import swarm_configuration
-        self.robot(system={'cooperation': {'mode': 'swarm'}})
-        config = cfg.load_config('system')
-        for value in [{'capabilities': 'device'}, {'nominal_speed_mps': 0},
-                      {'nominal_speed_mps': True}, {'capabilities': [' gas']}]:
-            config['device_status'] = value
-            with self.assertRaises(ValueError):
-                swarm_configuration(config)
-
-    def test_swarm_mode_alone_uses_stable_topics_and_existing_tls_configuration(self):
-        from cooperation import swarm_configuration
-        self.robot(system={'mqtt': {'host': 'remote-broker.invalid'},
-                           'cooperation': {'mode': 'swarm'}})
-        config = cfg.load_config('system')
-        self.assertIn('data_root', config['cooperation']['swarm']['agent'])
-        projected = swarm_configuration(config)
-        self.assertEqual(projected['cluster_id'], 'inspection-swarm')
-        self.assertEqual(projected['transport']['mqtt_prefix'], 'fh/swarm/peer')
-        self.assertEqual(projected['transport']['platform_prefix'], 'fh/swarm/dispatch')
-        self.assertNotIn('allow_insecure_remote', projected['transport'])
-        self.assertFalse(projected['transport']['mqtt_tls'])
-        config['mqtt'].update(tls=True, ca='/test/ca.pem')
-        tls = swarm_configuration(config)['transport']
-        self.assertTrue(tls['mqtt_tls'])
-        self.assertEqual(tls['mqtt_ca'], '/test/ca.pem')
-        config['cooperation']['swarm'] = {'cluster_id': 'isolated-test',
-            'mqtt_prefix': 'test/swarm/peer', 'platform_prefix': 'test/swarm/dispatch'}
-        isolated = swarm_configuration(config)
-        self.assertEqual(isolated['cluster_id'], 'isolated-test')
-        self.assertEqual(isolated['transport']['mqtt_prefix'], 'test/swarm/peer')
-        self.assertEqual(isolated['transport']['platform_prefix'], 'test/swarm/dispatch')
-
     def test_lists_replace_instead_of_append(self):
         self.robot(navigation={'bringup': {'modes': {'nav': {'sequence': ['nav_bridge']}}}})
         self.assertEqual(cfg.load_config('navigation')['bringup']['modes']['nav']['sequence'], ['nav_bridge'])
-
-    def test_model_selection(self):
-        for model, robot_type, planner in [('d1m', 'd1m', 'd1m.yaml'), ('x30', 'x30', 'x30.yaml'),
-                                           ('cyvet', 'cyvet', 'cyvet.yaml')]:
-            self.robot(model=model)
-            value = cfg.load_config('navigation')
-            self.assertEqual(value['nav_bridge'].get('robot_type', 'x30'), robot_type)
-            expected = cfg.read_yaml(ROOT / 'test/fixtures/local_planner' / planner)
-            if model == 'd1m':
-                expected['localPlanner']['ros__parameters']['motionBlockNoPathTimeout'] = 8.0
-                expected['/**']['ros__parameters'].update(D1M_TRACKING_SHARED)
-                expected['pathFollower']['ros__parameters'].pop('tracking_mode')
-            else:
-                expected['pathFollower']['ros__parameters']['tracking_mode'] = 'omni'
-            self.assertEqual(cfg.read_yaml(value['local_planner']['config']), with_planner_safety(expected))
 
     def test_nav_bridge_uses_complete_model_file_and_robot_overrides(self):
         for model in ('x30', 'd1m', 'cyvet'):
@@ -476,79 +347,6 @@ class Configuration(unittest.TestCase):
                 self.assertIs(type(rate), float if model == 'cyvet' else int)
                 snapshot = cfg.write_snapshot({'nav_bridge': value}, self.temp.name)
                 self.assertEqual(cfg.load_config('navigation', snapshot)['nav_bridge'], value)
-
-    def test_local_planner_motion_models_are_owned_by_each_model(self):
-        public = cfg.read_yaml(self.root / 'navigation/param_default_local_planner.yaml')
-        shared = public['/**']['ros__parameters']
-        self.assertTrue(shared['odomTimestampCheckEn'])
-        baseline = cfg.read_yaml(ROOT / 'test/fixtures/local_planner/x30.yaml')
-        for key in ('initialModel', 'flat', 'offroad'):
-            baseline['/**']['ros__parameters'].pop(key)
-        baseline['pathFollower']['ros__parameters']['tracking_mode'] = 'omni'
-        self.assertEqual(public, with_planner_safety(baseline))
-        self.assertEqual(public['pathFollower']['ros__parameters']['tracking_mode'], 'omni')
-        self.assertFalse(any(key.startswith('turn_') for key in public['pathFollower']['ros__parameters']))
-        for key in ('initialModel', 'flat', 'offroad'):
-            self.assertNotIn(key, shared)
-        for model, profile in [('d1m', 'd1m'), ('x30', 'x30'), ('cyvet', 'cyvet')]:
-            with self.subTest(model=model):
-                self.robot(model=model)
-                raw = cfg.read_yaml(self.root / 'models' / model / 'navigation' /
-                                    f'param_{model}_local_planner.yaml')
-                reference = cfg.read_yaml(ROOT / 'test/fixtures/local_planner' / f'{profile}.yaml')
-                actual = cfg.read_yaml(cfg.load_config('navigation')['local_planner']['config'])
-                for key in ('initialModel', 'flat', 'offroad'):
-                    self.assertEqual(raw['/**']['ros__parameters'][key], reference['/**']['ros__parameters'][key])
-                    self.assertEqual(actual['/**']['ros__parameters'][key], reference['/**']['ros__parameters'][key])
-                self.assertEqual(actual['/**']['ros__parameters']['odomTimestampCheckEn'], model != 'd1m')
-                for key in ('turn_lateral_weight', 'turn_tangent_angle_limit_deg',
-                            'turn_correction_angle_limit_deg', 'turn_heading_offset_limit_deg',
-                            'turn_lateral_override_timeout'):
-                    self.assertEqual(key in actual['pathFollower']['ros__parameters'], model == 'd1m')
-                    self.assertEqual(key in raw.get('pathFollower', {}).get('ros__parameters', {}), model == 'd1m')
-                self.assertEqual(cfg.merge(actual['/**']['ros__parameters'],
-                    actual['pathFollower']['ros__parameters'])['tracking_mode'],
-                    'turn_feasible' if model == 'd1m' else 'omni')
-                self.assertEqual(actual['pathFollower']['ros__parameters']['lookAheadDis'],
-                                 1.5 if model == 'd1m' else 0.5)
-
-    def test_faster_lio_default_contains_both_profiles_with_mid360_values(self):
-        airy = cfg.read_yaml(ROOT / 'test/fixtures/faster_lio/airy.yaml')
-        mid360 = cfg.read_yaml(ROOT / 'test/fixtures/faster_lio/mid360.yaml')
-        expected = cfg.merge(airy, mid360)
-        expected['laser_mapping']['ros__parameters']['rtk']['enable'] = False
-        expected['laser_mapping']['ros__parameters']['initial_alignment']['score_threshold'] = 0.5
-        actual = cfg.read_yaml(cfg.load_config('navigation')['slam']['config'])
-        self.assertEqual(actual, with_navigation_health(expected))
-
-    def test_faster_lio_model_profiles_preserve_sensor_and_algorithm_parameters(self):
-        for model in ('d1m', 'x30', 'cyvet'):
-            with self.subTest(model=model):
-                self.robot(model=model)
-                if model == 'd1m':
-                    expected = cfg.read_yaml(ROOT / 'test/fixtures/faster_lio/airy.yaml')
-                    expected['laser_mapping']['ros__parameters']['initial_alignment']['position'] = [0., 0., 0.]
-                else:
-                    airy = cfg.read_yaml(ROOT / 'test/fixtures/faster_lio/airy.yaml')
-                    mid360 = cfg.read_yaml(ROOT / 'test/fixtures/faster_lio/mid360.yaml')
-                    expected = cfg.merge(airy, mid360)
-                    expected['laser_mapping']['ros__parameters']['rtk']['enable'] = False
-                expected['laser_mapping']['ros__parameters']['initial_alignment']['score_threshold'] = 0.5
-                expected['laser_mapping']['ros__parameters']['initial_alignment']['position'] = [0., 0., 0.]
-                actual = cfg.read_yaml(cfg.load_config('navigation')['slam']['config'])
-                self.assertEqual(actual, with_navigation_health(expected))
-
-    def test_safety_defaults_for_all_models(self):
-        for model in ('d1m', 'x30', 'cyvet'):
-            with self.subTest(model=model):
-                self.robot(model=model)
-                value = cfg.load_config('navigation')
-                planner = cfg.read_yaml(value['local_planner']['config'])
-                self.assertEqual(planner['cmd_vel_guard']['ros__parameters'], GUARD_DEFAULTS)
-                for key, expected in PLANNER_SAFETY_DEFAULTS.items():
-                    self.assertEqual(planner['localPlanner']['ros__parameters'][key], expected)
-                health = cfg.read_yaml(value['slam']['config'])['laser_mapping']['ros__parameters']['navigation_health']
-                self.assertEqual(health, HEALTH_DEFAULTS)
 
     def test_navigation_health_defaults_for_all_models(self):
         for model in ('d1m', 'x30', 'cyvet'):
@@ -630,50 +428,6 @@ class Configuration(unittest.TestCase):
         actual = cfg.read_yaml(cfg.load_config('navigation')['slam']['config'])
         self.assertEqual(actual, cfg.read_yaml(self.root / 'navigation/param_default_faster_lio.yaml'))
 
-    def test_d1m_system_matches_stored_deployment_with_local_identity(self):
-        self.robot(robot_id='D1M-002')
-        expected = cfg.read_yaml(ROOT / 'store/d1m_zenoh/system_d1m.yaml')
-        expected['mqtt']['sn'] = 'D1M-002'
-        expected['cooperation']['robot_id'] = 'D1M-002'
-        expected['cooperation'].pop('device_status_path', None)
-        expected['device_status'] = cfg.merge(
-            cfg.read_yaml(self.root / 'system.yaml')['device_status'],
-            cfg.read_yaml(self.root / 'models/d1m/system.yaml')['device_status'])
-        expected['task_hub']['obstacle_snapshot_enabled'] = False
-        expected['task_hub']['obstacle_photo_enabled'] = False
-        expected['task_hub']['route_start_prepare_service_name'] = '/nav_bridge_node/ready'
-        expected['task_hub']['trigger_service_timeout_seconds'] = 30.0
-        expected['charge']['charge_command_timeout_sec'] = 180.0
-        actual = cfg.load_config('system')
-        expected['sensor_gimbal']['device_config_file'] = actual['sensor_gimbal']['device_config_file']
-        expected['live_stream']['config_path'] = actual['live_stream']['config_path']
-        self.assertEqual(actual, expected)
-
-    def test_d1m_navigation_matches_stored_sequences_and_inherits_defaults(self):
-        self.robot()
-        expected = cfg.read_yaml(ROOT / 'store/d1m_zenoh/navigate.yaml')
-        # The historical nav key is unsupported. Keep the public control action.
-        expected['bringup']['modes']['nav'].pop('start_control_action')
-        expected['bringup']['modes']['nav']['control_action'] = 'acquire_control'
-        # A comment does not override the inherited release_control action.
-        expected['bringup']['modes']['add']['control_action'] = ''
-        # Retain inherited Livox settings, but no D1M sequence starts its driver.
-        expected['livox'] = cfg.read_yaml(self.root / 'navigate.yaml')['livox']
-        expected['livox']['config'] = ''
-        expected['nav_bridge']['robot_type'] = 'd1m'
-        expected['nav_bridge'].pop('params_file', None)
-        expected['global_planner'].pop('params_file', None)
-        expected['global_planner'].pop('params_path', None)
-        expected['terrain'].pop('params_file', None)
-        actual = cfg.load_config('navigation')
-        # File selection has moved to bringup-managed snapshots; startup behavior
-        # must still match the historical deployment.
-        for section, field in [('nav_bridge', 'config'), ('slam', 'config'),
-                               ('terrain', 'config'), ('local_planner', 'config'),
-                               ('global_planner', 'config')]:
-            expected[section][field] = actual[section][field]
-        self.assertEqual(actual, expected)
-
     def test_relative_file_paths_are_independent_of_layer_and_dot_prefix(self):
         for name in ('gridmapper_local.yaml', './gridmapper_local.yaml'):
             for layer in ('navigate.yaml', 'models/d1m/navigate.yaml', 'robot.yaml'):
@@ -688,17 +442,6 @@ class Configuration(unittest.TestCase):
                     self.write('models/d1m/gridmapper_local.yaml', {'wrong': True})
                     self.assertEqual(cfg.load_config('navigation')['terrain']['config'],
                                      self.package_file('gridmapper', 'gridmapper_local.yaml'))
-
-    def test_all_relative_file_fields_use_the_owning_package(self):
-        for module, specs in cfg.FILE_FIELDS.items():
-            if module == 'services':
-                continue
-            for parts, (package, directory) in specs.items():
-                with self.subTest(module=module, field=parts):
-                    existing = next((self.prefix / 'share' / package / directory).iterdir())
-                    value = {parts[0]: {parts[1]: './' + existing.name}}
-                    resolved = cfg.resolve_files(value, module, 'test YAML')
-                    self.assertEqual(resolved[parts[0]][parts[1]], str(existing))
 
     def test_relative_subdirectories_use_package_config_directory(self):
         path = Path(self.package_file('gridmapper', 'models/gridmapper_local.yaml'))

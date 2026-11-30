@@ -18,6 +18,7 @@ CHECK_UPDATES=0
 UPDATE_CURRENT_BRANCH=0
 UPDATE_ONLY=0
 CHECKOUT=""
+PRUNE_BRANCHES=0
 CHECKOUT_REMOTE="origin"
 REMOTE_SELECTED=0
 
@@ -38,10 +39,11 @@ Options:
   --update-current-branch
                       Run git pull in managed repositories, then build.
   --update-only        Update current branches and exit without building.
-  --checkout dev|main  Switch managed repositories to remote-backed dev/main branches and exit.
+  --checkout BRANCH    Switch managed repositories to a remote-backed branch and exit.
                       main resolves manifest main_branch/version, then a unique main/jazzy/master.
                       Add an update option for fast-forward synchronization.
-  --remote NAME        Checkout remote (default: origin); requires --checkout.
+  --prune-branches     Clean up branches deleted upstream and exit without building.
+  --remote NAME        Remote for checkout/pruning (default: origin).
   -h, --help           Show this help.
 
 Build behavior:
@@ -55,7 +57,7 @@ Build behavior:
   Managed repository branches are printed by default; checkout is opt-in.
   --check-updates adds remote fetch/status checks but never pulls or checks out.
   Without --checkout, updates use plain git pull and respect Git configuration.
-  Checkout processes repositories independently; missing remote dev branches are skipped.
+  Checkout processes repositories independently and skips missing remote branches.
   Local edits are allowed when Git can preserve them during checkout/update.
   With --checkout, updates only fast-forward; local commits are never reset.
   --checkout always exits without building, including when combined with update options.
@@ -152,9 +154,13 @@ while [[ $# -gt 0 ]]; do
     --checkout=*)
       CHECKOUT="${1#--checkout=}"
       if [[ -z "${CHECKOUT}" ]]; then
-        echo "error: --checkout requires dev or main" >&2
+        echo "error: --checkout requires a branch name" >&2
         exit 2
       fi
+      shift
+      ;;
+    --prune-branches)
+      PRUNE_BRANCHES=1
       shift
       ;;
     --remote=*)
@@ -197,16 +203,20 @@ if [[ "${FETCH_ONLY}" -eq 1 && "${BUILD_ONLY}" -eq 1 ]]; then
   exit 2
 fi
 
-if [[ -n "${CHECKOUT}" && "${CHECKOUT}" != "dev" && "${CHECKOUT}" != "main" ]]; then
-  echo "error: --checkout must be dev or main" >&2
-  exit 2
+if [[ -n "${CHECKOUT}" ]]; then
+  if [[ "${CHECKOUT}" == -* ]] ||
+     ! validated_checkout="$(git check-ref-format --branch "${CHECKOUT}" 2>/dev/null)" ||
+     [[ "${validated_checkout}" != "${CHECKOUT}" ]]; then
+    echo "error: invalid --checkout branch name: '${CHECKOUT}'" >&2
+    exit 2
+  fi
 fi
 if [[ -n "${CHECKOUT}" && ( "${FETCH_ONLY}" -eq 1 || "${BUILD_ONLY}" -eq 1 ) ]]; then
   echo "error: --checkout conflicts with --fetch-only/--build-only" >&2
   exit 2
 fi
-if [[ "${REMOTE_SELECTED}" -eq 1 && -z "${CHECKOUT}" ]]; then
-  echo "error: --remote requires --checkout" >&2
+if [[ "${REMOTE_SELECTED}" -eq 1 && -z "${CHECKOUT}" && "${PRUNE_BRANCHES}" -eq 0 ]]; then
+  echo "error: --remote requires --checkout or --prune-branches" >&2
   exit 2
 fi
 if [[ -z "${CHECKOUT_REMOTE}" || "${CHECKOUT_REMOTE}" == -* ]]; then
@@ -219,7 +229,7 @@ if [[ ${#SELECT_PACKAGES[@]} -gt 0 ]]; then
     echo "error: --select cannot be combined with a positional target_package" >&2
     exit 2
   fi
-  if [[ "${FETCH_ONLY}" -eq 1 || "${UPDATE_CURRENT_BRANCH}" -eq 1 || "${UPDATE_ONLY}" -eq 1 || "${CHECK_UPDATES}" -eq 1 || -n "${CHECKOUT}" ]]; then
+  if [[ "${FETCH_ONLY}" -eq 1 || "${UPDATE_CURRENT_BRANCH}" -eq 1 || "${UPDATE_ONLY}" -eq 1 || "${CHECK_UPDATES}" -eq 1 || -n "${CHECKOUT}" || "${PRUNE_BRANCHES}" -eq 1 ]]; then
     echo "error: --select cannot fetch or update repositories" >&2
     exit 2
   fi
@@ -399,10 +409,19 @@ PY
 update_current_branches() {
   local options=()
   if [[ -n "${CHECKOUT}" ]]; then
-    options+=(--checkout "${CHECKOUT}" --remote "${CHECKOUT_REMOTE}")
+    options+=(--checkout "${CHECKOUT}")
     if [[ "${UPDATE_CURRENT_BRANCH}" -eq 0 ]]; then
       options+=(--no-update)
     fi
+  fi
+  if [[ "${PRUNE_BRANCHES}" -eq 1 ]]; then
+    options+=(--prune-branches)
+    if [[ -z "${CHECKOUT}" && "${UPDATE_CURRENT_BRANCH}" -eq 1 ]]; then
+      options+=(--update-only)
+    fi
+  fi
+  if [[ -n "${CHECKOUT}" || "${PRUNE_BRANCHES}" -eq 1 ]]; then
+    options+=(--remote "${CHECKOUT_REMOTE}")
   fi
   python3 "${SCRIPT_DIR}/update_repositories.py" \
     --workspace-root "${WORKSPACE_ROOT}" --repos-file "${REPOS_FILE}" "${options[@]}"
@@ -418,11 +437,11 @@ source_if_exists() {
   fi
 }
 
-if [[ "${BUILD_ONLY}" -eq 0 && -z "${CHECKOUT}" && ${#SELECT_PACKAGES[@]} -eq 0 ]]; then
+if [[ "${BUILD_ONLY}" -eq 0 && -z "${CHECKOUT}" && "${PRUNE_BRANCHES}" -eq 0 && ${#SELECT_PACKAGES[@]} -eq 0 ]]; then
   fetch_missing_repositories
 fi
 
-if [[ "${UPDATE_CURRENT_BRANCH}" -eq 1 || -n "${CHECKOUT}" ]]; then
+if [[ "${UPDATE_CURRENT_BRANCH}" -eq 1 || -n "${CHECKOUT}" || "${PRUNE_BRANCHES}" -eq 1 ]]; then
   update_current_branches
 fi
 
@@ -432,6 +451,11 @@ fi
 
 if [[ -n "${CHECKOUT}" ]]; then
   echo "[done] checkout complete; no build performed"
+  exit 0
+fi
+
+if [[ "${PRUNE_BRANCHES}" -eq 1 ]]; then
+  echo "[done] pruning complete; no build performed"
   exit 0
 fi
 

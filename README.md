@@ -83,13 +83,16 @@ an explicitly manifest-pinned tag are kept unchanged. To update without building
 src/inspection_bringup/scripts/build_inspection.sh --update-only
 ```
 
-Both `build_inspection.sh` and `build_navigation.sh` also support explicit checkout:
-`--checkout` always exits after branch operations, without building. Add an update
-option for fast-forward synchronization; run a separate command to build afterward.
+`build_inspection.sh`, `build_navigation.sh`, and `build_cooperation.sh` support
+`--checkout BRANCH` and exit after branch operations. Add an update option for
+fast-forward synchronization. Run a separate command to build afterward.
 
 ```bash
 # Switch to existing remote dev branches and exit (no merge into existing branches).
 src/inspection_bringup/scripts/build_inspection.sh --checkout dev
+
+# Switch repositories that publish a project-specific branch.
+src/inspection_bringup/scripts/build_inspection.sh --checkout dev-global-replan
 
 # Switch to each repository's main branch, fast-forward, then exit.
 src/inspection_bringup/scripts/build_navigation.sh --checkout main --update-current-branch
@@ -107,10 +110,9 @@ src/inspection_bringup/scripts/build_navigation.sh
 Checkout rules (only repositories in the selected `.repos` file are managed;
 `inspection_bringup` itself is not implicitly switched):
 
-- Repositories are processed independently in manifest order, with no batch
-  preflight. `dev` switches repositories that have a real remote `dev` branch;
-  repositories without it keep their current checkout and print a skip reason.
-  No branch is pushed or invented by the helper, and no extra option is needed.
+- Repositories are processed independently in manifest order. Git validates the
+  requested branch name. For names other than `main`, repositories that publish
+  the branch switch to it. The others report a skip and keep their current checkout.
 - `main` is a mode, not necessarily a literal branch name. An entry's
   `main_branch` wins; otherwise an existing manifest `version` of `main`, `jazzy`
   or `master` is preferred. Without a usable preference, exactly one of those
@@ -133,8 +135,9 @@ Checkout rules (only repositories in the selected `.repos` file are managed;
 - Shallow/single-branch clones fetch the target explicitly and extend their fetch
   mapping when needed, so later ordinary `git pull` also works on the target.
 - Missing repositories are cloned when their turn is reached, directly at the
-  resolved branch or pinned tag. If remote `dev` is absent, cloning uses the
-  manifest version or remote default branch and dev checkout is skipped.
+  resolved branch or pinned tag. If the requested branch is absent and the
+  command is using a name other than `main`, cloning uses the manifest version
+  or remote default branch and reports the skipped checkout.
   They use the manifest URL and name that remote according to `--remote`.
   Unfinished Git operations and branches occupied in other worktrees fail that
   repository; other repositories are still processed.
@@ -147,13 +150,27 @@ Checkout rules (only repositories in the selected `.repos` file are managed;
   synchronization uses `merge --ff-only` against the fetched remote ref, regardless
   of `pull.rebase` settings. Divergence fails that repository; local ahead commits are
   preserved and reported. There is no reset, automatic stash or automatic rollback.
-  The final summary reports switched, skipped and failed counts. Missing dev
-  branches are normal skips. Network/authentication errors and Git conflicts are
-  failures, not skips: after all repositories are processed, any failure returns
-  a nonzero exit status. Completed repositories are listed; inspect failed repositories too
-  before retrying.
+  The final summary reports switched, skipped and failed counts.
+  Network/authentication errors and Git conflicts cause a nonzero exit status
+  after all repositories are processed.
 - `--checkout` conflicts with `--fetch-only` and `--build-only`, and navigation's
-  read-only `--plan`/`--check`. `--remote` requires `--checkout` (default: `origin`).
+  read-only `--plan`/`--check`. `--remote` selects the checkout or pruning remote
+  and defaults to `origin`.
+
+`--prune-branches` cleans up existing managed clones and exits before building.
+It removes stale remote-tracking refs and obsolete single-branch fetch mappings.
+A local branch tracking a deleted upstream is removed only if it is merged into
+the current HEAD and is free of worktree checkouts. Purely local branches are
+preserved. With `--checkout`, pruning follows the branch switch. With just an
+update option, pruning runs before `git pull`.
+
+```bash
+src/inspection_bringup/scripts/build_inspection.sh --prune-branches
+src/inspection_bringup/scripts/build_inspection.sh --checkout main --prune-branches
+```
+
+If `git pull` fails because the current upstream was deleted, the second command
+switches away from the stale branch and cleans up its fetch mapping.
 
 The `inspection_task_hub` branch rename from `jazzy_dev` to `dev` is a one-time
 repository migration, not part of a build. Rename the branch on each maintained
@@ -288,7 +305,7 @@ src/inspection_bringup/scripts/build_cooperation.sh -j4
 The cooperation builder fetches/builds all nine device packages by default.
 It reuses the existing repository helper and supports the same update options as
 `build_inspection.sh`, including
-`--fetch-only`, `--build-only`, `--check-updates`, `--update-only`, `--checkout`,
+`--fetch-only`, `--build-only`, `--check-updates`, `--update-only`, `--checkout`, `--prune-branches`,
 `--repos-file` and `--rosdep`. Existing repositories are not updated automatically.
 Use `--workspace-root` and `--task-workspace` for nonstandard locations. Build
 outputs are always under the destination workspace, never under `src`.

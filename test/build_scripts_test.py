@@ -768,13 +768,80 @@ class RepositoryUpdatesTest(unittest.TestCase):
         for script in SCRIPTS:
             with self.subTest(script=script):
                 _, seed, repo, _, command = self.fixture(script)
-                self.publish_branch(seed, 'dev')
-                for _ in range(2):
-                    result = self.run_update(command, '--checkout', 'dev', '--update-only')
-                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertEqual(self.git(repo, 'branch', '--show-current'), 'dev')
-                    self.assertEqual(self.git(repo, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/dev')
-                    self.assertNotIn('expected=main', result.stdout)
+                for branch in ('dev', 'dev-global-replan', 'feature/global-replan'):
+                    self.publish_branch(seed, branch)
+                    for _ in range(2):
+                        result = self.run_update(command, '--checkout', branch, '--update-only')
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertEqual(self.git(repo, 'branch', '--show-current'), branch)
+                        self.assertEqual(self.git(repo, 'rev-parse', '--abbrev-ref', '@{upstream}'),
+                                         f'origin/{branch}')
+                        self.assertNotIn('expected=main', result.stdout)
+
+    def test_prune_protects_local_work_and_restores_plain_pull(self):
+        for script in (*SCRIPTS, 'build_cooperation.sh'):
+            with self.subTest(script=script):
+                root, seed, repo, manifest, command = self.fixture(
+                    'build_inspection.sh' if script == 'build_cooperation.sh' else script)
+                if script == 'build_cooperation.sh':
+                    command = ['bash', str(BRINGUP_DIR / 'scripts' / script),
+                               '--workspace-root', str(root / 'task_ws'),
+                               '--task-workspace', str(root / 'other_task_ws'),
+                               '--repos-file', str(manifest)]
+
+                remote = self.git(repo, 'remote', 'get-url', 'origin')
+                self.git(repo, 'remote', 'rename', 'origin', 'gitlab')
+                for branch in ('old/current', 'old/merged', 'old/ahead', 'old/worktree'):
+                    self.publish_branch(seed, branch)
+                self.git(repo, 'config', 'remote.gitlab.fetch',
+                         '+refs/heads/main:refs/remotes/gitlab/main')
+                branches = ('old/current', 'old/merged', 'old/ahead', 'old/worktree')
+                for branch in branches:
+                    self.git(repo, 'config', '--add', 'remote.gitlab.fetch',
+                             f'+refs/heads/{branch}:refs/remotes/gitlab/{branch}')
+                self.git(repo, 'fetch', 'gitlab')
+                self.git(repo, 'branch', 'old/current', 'gitlab/old/current')
+                self.git(repo, 'branch', 'local-alias', 'gitlab/old/merged')
+                self.git(repo, 'branch', 'local-only')
+                self.git(repo, 'remote', 'add', 'origin', remote)
+                self.git(repo, 'config', 'branch.other-remote.remote', 'origin')
+                self.git(repo, 'config', 'branch.other-remote.merge', 'refs/heads/old/ahead')
+                self.git(repo, 'branch', 'other-remote')
+                self.git(repo, 'branch', 'old/worktree', 'gitlab/old/worktree')
+                self.git(repo, 'worktree', 'add', str(root / 'other worktree'), 'old/worktree')
+                self.git(repo, 'switch', '--track', 'gitlab/old/ahead')
+                self.git(repo, 'commit', '--allow-empty', '-m', 'unpublished work')
+                unpublished = self.git(repo, 'rev-parse', 'HEAD')
+                self.git(repo, 'switch', 'old/current')
+                self.git(seed, 'push', 'origin', '--delete', *branches)
+
+                result = self.run_update(command, '--update-only')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('--checkout main --prune-branches --remote gitlab', result.stderr)
+                result = self.run_update(command, '--prune-branches', '--remote', 'gitlab')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('no build performed', result.stdout)
+                self.assertNotIn('[update]', result.stdout)
+                self.assertIn('keep current branch old/current', result.stderr)
+                self.assertIn('keep old/worktree; checked out in worktree', result.stderr)
+                self.assertIn('keep old/ahead; commits are not merged', result.stderr)
+                self.assertEqual(self.git(repo, 'branch', '--show-current'), 'old/current')
+                self.assertEqual(self.git(repo, 'config', '--get-all', 'remote.gitlab.fetch'),
+                                 '+refs/heads/main:refs/remotes/gitlab/main')
+                self.assertEqual(self.git(repo, 'for-each-ref', '--format=%(refname)',
+                                          'refs/remotes/gitlab/old'), '')
+                self.assertNotIn('local-alias', self.git(repo, 'branch', '--format=%(refname:short)').splitlines())
+
+                self.upstream_commit(seed)
+                result = self.run_update(command, '--checkout', 'main', '--prune-branches',
+                                         '--remote', 'gitlab')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.git(repo, 'branch', '--format=%(refname:short)').splitlines(),
+                                 ['local-only', 'main', 'old/ahead', 'old/worktree', 'other-remote'])
+                self.assertEqual(self.git(repo, 'rev-parse', 'old/ahead'), unpublished)
+                result = self.run_update(command, '--update-only')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.git(repo, 'rev-parse', 'HEAD'), self.git(seed, 'rev-parse', 'HEAD'))
 
     def test_checkout_skips_missing_remote_branch_despite_stale_local_refs(self):
         for script in SCRIPTS:
@@ -1183,7 +1250,8 @@ class RepositoryUpdatesTest(unittest.TestCase):
     def test_checkout_argument_conflicts_fail_before_repository_changes(self):
         for script in SCRIPTS:
             _, _, repo, _, command = self.fixture(script)
-            conflicts = [('--checkout', 'invalid'), ('--checkout', 'dev', '--fetch-only'),
+            conflicts = [('--checkout', 'invalid..name'), ('--checkout=-invalid',),
+                         ('--checkout=@{-1}',), ('--checkout', 'dev', '--fetch-only'),
                          ('--checkout', 'dev', '--build-only'), ('--remote', 'gitlab'),
                          ('--checkout', 'dev', '--remote='), ('--checkout=',)]
             if script == 'build_navigation.sh':

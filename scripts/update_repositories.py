@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Checkout remote-backed branches, or pull current branches using local Git settings."""
+"""Switch, prune, or update branches in managed Git repositories."""
 
 import argparse
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 
@@ -14,6 +15,15 @@ MAIN_BRANCHES = ('main', 'jazzy', 'master')
 
 class MissingRemoteBranch(ValueError):
     """A successful remote query found no requested branch."""
+
+
+def branch_name(value):
+    if value and not value.startswith('-'):
+        result = subprocess.run(['git', 'check-ref-format', '--branch', value],
+                                capture_output=True, text=True)
+        if result.returncode == 0 and result.stdout == value + '\n':
+            return value
+    raise argparse.ArgumentTypeError(f'invalid --checkout branch name: {value!r}')
 
 
 def validate_repository(path):
@@ -78,10 +88,10 @@ def checkout_target(spec, refs, mode, remote):
     if version and f'refs/heads/{version}' not in refs and f'refs/tags/{version}' in refs:
         return None
     heads = {ref.removeprefix('refs/heads/') for ref in refs if ref.startswith('refs/heads/')}
-    if mode == 'dev':
-        if 'dev' not in heads:
-            raise MissingRemoteBranch(f'remote branch {remote}/dev does not exist')
-        return 'dev'
+    if mode != 'main':
+        if mode not in heads:
+            raise MissingRemoteBranch(f'remote branch {remote}/{mode} does not exist')
+        return mode
     preferred = str(spec.get('main_branch') or version)
     if spec.get('main_branch') and preferred not in MAIN_BRANCHES:
         raise ValueError('main_branch must be main, jazzy or master')
@@ -109,9 +119,9 @@ def clone_repository(path, spec, *, checkout=None, remote='origin', depth=None):
             target = checkout_target(spec, refs, checkout, remote)
             version = target if target is not None else version
         except MissingRemoteBranch:
-            # Missing sources still need cloning for the build. Use the normal
-            # manifest/default branch, then report the skipped dev checkout.
-            pass
+            # Fall back to an existing manifest version or the remote default.
+            if f'refs/heads/{version}' not in refs and f'refs/tags/{version}' not in refs:
+                version = None
     command = ['git', 'clone', '--origin', remote]
     if depth:
         command += ['--depth', str(depth)]
@@ -122,118 +132,239 @@ def clone_repository(path, spec, *, checkout=None, remote='origin', depth=None):
         raise ValueError(f'clone failed: {path}')
 
 
-def checkout_repositories(entries, mode, remote, update, clone_depth=None):
+def config_values(path, key):
+    result = subprocess.run(['git', '-C', str(path), 'config', '--null', '--get-all', key],
+                            capture_output=True, text=True)
+    if result.returncode == 1:
+        return []
+    if result.returncode:
+        raise ValueError(f'{path}: cannot read {key}: {result.stderr.strip()}')
+    return result.stdout.split('\0')[:-1]
+
+
+def checked_out_branches(path):
+    branches = {}
+    worktree = None
+    for field in git(path, 'worktree', 'list', '--porcelain', '-z').split('\0'):
+        if field.startswith('worktree '):
+            worktree = field.removeprefix('worktree ')
+        elif field.startswith('branch '):
+            branches[field.removeprefix('branch ')] = worktree
+    return branches
+
+
+def checkout_repository(relative, spec, path, mode, remote, refs, update):
+    for marker in ('MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD',
+                   'REVERT_HEAD', 'sequencer', 'BISECT_START'):
+        marker_path = Path(git(path, 'rev-parse', '--git-path', marker))
+        if not marker_path.is_absolute():
+            marker_path = path / marker_path
+        if marker_path.exists():
+            raise ValueError(f'unfinished Git operation ({marker})')
+    version = str(spec.get('version') or '')
+    current = git(path, 'branch', '--show-current')
+    if (version and f'refs/heads/{version}' not in refs
+            and ref_exists(path, f'refs/tags/{version}')
+            and f'refs/tags/{version}' not in refs):
+        raise ValueError(f'manifest-pinned tag {version} is missing on {remote}; '
+                         'refusing to switch the pinned dependency')
+    target = checkout_target(spec, refs, mode, remote)
+    # A manifest tag is immutable input, not a branch-mode candidate.
+    # Validate the actual commit as well, rather than silently skipping
+    # a repository that has drifted away from its pinned dependency.
+    if target is None:
+        pinned = refs.get(f'refs/tags/{version}^{{}}', refs[f'refs/tags/{version}'])
+        if current or git(path, 'rev-parse', 'HEAD') != pinned:
+            raise ValueError(f'expected detached pinned tag {version}; restore it before checkout')
+        print(f'[checkout] {relative}: keep pinned tag {version}', flush=True)
+        return None
+    remote_ref = f'refs/remotes/{remote}/{target}'
+    # An explicit refspec works for --depth 1 / single-branch clones,
+    # whose configured fetch refspec may not include the target at all.
+    git(path, 'fetch', '--no-tags', '--no-prune', '--refmap=', remote, f'+refs/heads/{target}:{remote_ref}')
+    local_ref = f'refs/heads/{target}'
+    exists = ref_exists(path, local_ref)
+    worktree = checked_out_branches(path).get(local_ref)
+    if worktree and Path(worktree).resolve() != path.resolve():
+        raise ValueError(f'{target} is checked out in another worktree: {worktree}')
+    counts = ('0', '0')
+    if exists:
+        counts = tuple(git(path, 'rev-list', '--left-right', '--count',
+                           f'{local_ref}...{remote_ref}').split())
+        if update and all(int(count) > 0 for count in counts):
+            raise ValueError(f'{target} diverged from {remote}/{target}; fast-forward required')
+    action = 'switch' if exists else 'create tracking branch'
+    print(f'[checkout] {relative}: {current or "detached"} -> {target}; '
+          f'{action}; upstream={remote}/{target}; ahead={counts[0]} behind={counts[1]}', flush=True)
+    # An explicit fetch does not extend a single-branch clone's fetch
+    # configuration. Add the target so future ordinary pull works too.
+    refspec = f'+refs/heads/{target}:{remote_ref}'
+    mapped = config_values(path, f'remote.{remote}.fetch')
+    if refspec not in mapped and f'+refs/heads/*:refs/remotes/{remote}/*' not in mapped:
+        git(path, 'config', '--add', f'remote.{remote}.fetch', refspec)
+    # Let Git preserve compatible index/worktree edits and reject only
+    # overwrites. A dirty worktree alone is not a checkout conflict.
+    if ref_exists(path, f'refs/heads/{target}'):
+        git(path, 'switch', '--no-guess', '--no-overwrite-ignore', target)
+    else:
+        git(path, 'switch', '--no-overwrite-ignore', '--track=direct', '-c', target, remote_ref)
+    git(path, 'branch', f'--set-upstream-to={remote}/{target}', target)
+    if update:
+        git(path, 'merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', remote_ref)
+    counts = git(path, 'rev-list', '--left-right', '--count', f'HEAD...{remote_ref}').split()
+    print(f'[checkout] {relative}: {target} upstream={remote}/{target} '
+          f'ahead={counts[0]} behind={counts[1]}', flush=True)
+    return target
+
+
+def prune_repository(relative, path, remote, refs):
+    prefix = f'[prune] {relative}:'
+    fetch_key = f'remote.{remote}.fetch'
+    tracking_prefix = f'refs/remotes/{remote}/'
+    refspecs = config_values(path, fetch_key)
+    destinations = [refspec.partition(':')[2] for refspec in refspecs]
+    if any(dest and not dest.startswith(tracking_prefix) for dest in destinations):
+        # Configured fetch mappings can point at local branches or tags.
+        # Restrict Git's pruning to the selected remote's tracking namespace.
+        output = git(path, 'fetch', '--prune', '--no-tags', '--no-prune-tags', '--no-write-fetch-head', '--refmap=',
+                     remote, f'+refs/heads/*:{tracking_prefix}*')
+    else:
+        output = git(path, '-c', 'fetch.pruneTags=false', '-c', f'remote.{remote}.pruneTags=false',
+                     'remote', 'prune', remote)
+    if output:
+        print(f'{prefix} {output}', flush=True)
+
+    for refspec in dict.fromkeys(refspecs):
+        source, _, destination = refspec.removeprefix('+').partition(':')
+        if source.startswith('refs/heads/') and '*' not in source and source not in refs:
+            if destination == tracking_prefix + source.removeprefix('refs/heads/'):
+                git(path, 'config', '--local', '--fixed-value', '--unset-all', fetch_key, refspec)
+                print(f'{prefix} removed fetch refspec {refspec}', flush=True)
+
+    current = 'refs/heads/' + git(path, 'branch', '--show-current')
+    occupied = checked_out_branches(path)
+    for ref in git(path, 'for-each-ref', '--format=%(refname)', 'refs/heads/').splitlines():
+        name = ref.removeprefix('refs/heads/')
+        if config_values(path, f'branch.{name}.remote') != [remote]:
+            continue
+        upstreams = config_values(path, f'branch.{name}.merge')
+        if not upstreams or not all(up.startswith('refs/heads/') and up not in refs for up in upstreams):
+            continue
+        if ref == current:
+            print(f'{prefix} keep current branch {name}; switch first with --checkout main',
+                  file=sys.stderr, flush=True)
+            continue
+        if ref in occupied:
+            print(f'{prefix} keep {name}; checked out in worktree {occupied[ref]}',
+                  file=sys.stderr, flush=True)
+            continue
+
+        # Check HEAD explicitly so a stale tracking ref cannot make -d accept unmerged commits.
+        merged = subprocess.run(['git', '-C', str(path), 'merge-base', '--is-ancestor', ref, 'HEAD'],
+                                capture_output=True, text=True)
+        if merged.returncode == 1:
+            print(f'{prefix} keep {name}; commits are not merged into HEAD', file=sys.stderr, flush=True)
+            continue
+        if merged.returncode:
+            raise ValueError(f'cannot check whether {name} is merged: {merged.stderr.strip()}')
+        print(f'{prefix} {git(path, "branch", "-d", "--", name)}', flush=True)
+
+
+def manage_branches(entries, checkout, remote, update, prune_branches, clone_depth):
     """Process each repository independently, then report actual failures."""
-    if mode not in ('dev', 'main'):
-        raise ValueError('--checkout must be dev or main')
-    if not remote or remote.startswith('-'):
-        raise ValueError('invalid --remote')
+    operation = 'checkout' if checkout else 'prune'
     targets = {}
     completed = []
     skipped = []
     errors = []
     for relative, spec, path in entries:
         try:
-            print(f'[checkout] {relative}: checking {remote}', flush=True)
+            print(f'[{operation}] {relative}: checking {remote}', flush=True)
             if not path.exists():
-                clone_repository(path, spec, checkout=mode, remote=remote, depth=clone_depth)
+                if not checkout:
+                    print(f'[prune] {relative}: skip; repository is missing', flush=True)
+                    continue
+                clone_repository(path, spec, checkout=checkout, remote=remote, depth=clone_depth)
             validate_repository(path)
             if remote not in git(path, 'remote').splitlines():
                 raise ValueError(f'remote {remote!r} does not exist')
-            for marker in ('MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD',
-                           'REVERT_HEAD', 'sequencer', 'BISECT_START'):
-                marker_path = Path(git(path, 'rev-parse', '--git-path', marker))
-                if not marker_path.is_absolute():
-                    marker_path = path / marker_path
-                if marker_path.exists():
-                    raise ValueError(f'unfinished Git operation ({marker})')
             refs = remote_refs(path, remote)
-            version = str(spec.get('version') or '')
-            current = git(path, 'branch', '--show-current')
-            if (version and f'refs/heads/{version}' not in refs
-                    and ref_exists(path, f'refs/tags/{version}')
-                    and f'refs/tags/{version}' not in refs):
-                raise ValueError(f'manifest-pinned tag {version} is missing on {remote}; '
-                                 'refusing to switch the pinned dependency')
-            target = checkout_target(spec, refs, mode, remote)
-            # A manifest tag is immutable input, not a branch-mode candidate.
-            # Validate the actual commit as well, rather than silently skipping
-            # a repository that has drifted away from its pinned dependency.
-            if target is None:
-                pinned = refs.get(f'refs/tags/{version}^{{}}', refs[f'refs/tags/{version}'])
-                if current or git(path, 'rev-parse', 'HEAD') != pinned:
-                    raise ValueError(f'expected detached pinned tag {version}; restore it before checkout')
-                print(f'[checkout] {relative}: keep pinned tag {version}', flush=True)
-                skipped.append(relative)
-                continue
-            remote_ref = f'refs/remotes/{remote}/{target}'
-            # An explicit refspec works for --depth 1 / single-branch clones,
-            # whose configured fetch refspec may not include the target at all.
-            git(path, 'fetch', '--no-tags', remote, f'+refs/heads/{target}:{remote_ref}')
-            local_ref = f'refs/heads/{target}'
-            exists = ref_exists(path, local_ref)
-            worktree = None
-            for line in git(path, 'worktree', 'list', '--porcelain').splitlines():
-                if line.startswith('worktree '):
-                    worktree = line[len('worktree '):]
-                elif line == f'branch {local_ref}' and Path(worktree).resolve() != path.resolve():
-                    raise ValueError(f'{target} is checked out in another worktree: {worktree}')
-            counts = ('0', '0')
-            if exists:
-                counts = tuple(git(path, 'rev-list', '--left-right', '--count',
-                                   f'{local_ref}...{remote_ref}').split())
-                if update and all(int(count) > 0 for count in counts):
-                    raise ValueError(f'{target} diverged from {remote}/{target}; fast-forward required')
-            action = 'switch' if exists else 'create tracking branch'
-            print(f'[checkout] {relative}: {current or "detached"} -> {target}; '
-                  f'{action}; upstream={remote}/{target}; ahead={counts[0]} behind={counts[1]}', flush=True)
-            # An explicit fetch does not extend a single-branch clone's fetch
-            # configuration. Add the target so future ordinary pull works too.
-            refspec = f'+refs/heads/{target}:{remote_ref}'
-            mapped = subprocess.run(['git', '-C', str(path), 'config', '--get-all', f'remote.{remote}.fetch'],
-                                    capture_output=True, text=True).stdout.splitlines()
-            if refspec not in mapped and f'+refs/heads/*:refs/remotes/{remote}/*' not in mapped:
-                git(path, 'config', '--add', f'remote.{remote}.fetch', refspec)
-            # Let Git preserve compatible index/worktree edits and reject only
-            # overwrites. A dirty worktree alone is not a checkout conflict.
-            if ref_exists(path, f'refs/heads/{target}'):
-                git(path, 'switch', '--no-guess', '--no-overwrite-ignore', target)
-            else:
-                git(path, 'switch', '--no-overwrite-ignore', '--track=direct', '-c', target, remote_ref)
-            git(path, 'branch', f'--set-upstream-to={remote}/{target}', target)
-            if update:
-                git(path, 'merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', remote_ref)
-            counts = git(path, 'rev-list', '--left-right', '--count', f'HEAD...{remote_ref}').split()
-            print(f'[checkout] {relative}: {target} upstream={remote}/{target} '
-                  f'ahead={counts[0]} behind={counts[1]}', flush=True)
-            completed.append(relative)
-            targets[relative] = target
-        except MissingRemoteBranch as exc:
-            current = git(path, 'branch', '--show-current') or 'detached'
-            print(f'[checkout] {relative}: skip; {exc}; keep {current}', flush=True)
-            targets[relative] = current
-            skipped.append(relative)
+            if checkout:
+                try:
+                    target = checkout_repository(relative, spec, path, checkout, remote, refs, update)
+                except MissingRemoteBranch as exc:
+                    current = git(path, 'branch', '--show-current') or 'detached'
+                    print(f'[checkout] {relative}: skip; {exc}; keep {current}', flush=True)
+                    targets[relative] = current
+                    target = None
+                if target is None:
+                    skipped.append(relative)
+                else:
+                    targets[relative] = target
+            if prune_branches:
+                prune_repository(relative, path, remote, refs)
+            if not checkout or target is not None:
+                completed.append(relative)
         except (OSError, ValueError) as exc:
             errors.append(f'{relative}: {exc}')
-            print(f'[checkout] {relative}: failed; {exc}', file=sys.stderr, flush=True)
-    print(f'[checkout-summary] switched={len(completed)} skipped={len(skipped)} failed={len(errors)}', flush=True)
+            print(f'[{operation}] {relative}: failed; {exc}', file=sys.stderr, flush=True)
+    if checkout:
+        print(f'[checkout-summary] switched={len(completed)} skipped={len(skipped)} failed={len(errors)}',
+              flush=True)
     if errors:
-        raise ValueError('Checkout failed; build will not start.\n  ' + '\n  '.join(errors)
+        raise ValueError(f'{operation.capitalize()} failed; build will not start.\n  ' + '\n  '.join(errors)
                          + f'\nCompleted repositories: {", ".join(completed) or "none"}. '
                          'Failed repositories may also have changed; no automatic rollback.')
-    print('[done] managed repository checkout complete', flush=True)
+    if checkout:
+        print('[done] managed repository checkout complete', flush=True)
+    if prune_branches:
+        print('[done] managed repository pruning complete', flush=True)
     return targets
 
 
+def stale_upstream(path):
+    try:
+        branch = git(path, 'branch', '--show-current')
+        if branch:
+            remotes = config_values(path, f'branch.{branch}.remote')
+            upstreams = config_values(path, f'branch.{branch}.merge')
+            if len(remotes) == 1 and remotes[0] in git(path, 'remote').splitlines() and upstreams:
+                remote = remotes[0]
+                refs = remote_refs(path, remote)
+                if any(up.startswith('refs/heads/') and up not in refs for up in upstreams):
+                    return remote
+    except (OSError, ValueError):
+        # Keep the original pull error when the upstream cannot be verified.
+        pass
+    return None
+
+
 def update_repositories(repos_file, workspace_root, algor_ws=None, driver_ws=None, task_ws=None,
-                        *, checkout=None, remote='origin', update=True, clone_depth=None):
+                        *, checkout=None, remote='origin', update=None, prune_branches=False,
+                        clone_depth=None):
+    if checkout is not None:
+        try:
+            branch_name(checkout)
+        except argparse.ArgumentTypeError as exc:
+            raise ValueError(str(exc)) from exc
+    if not remote or remote.startswith('-'):
+        raise ValueError('invalid --remote')
+    if update is None:
+        update = bool(checkout) or not prune_branches
     entries = managed_repositories(repos_file, workspace_root, algor_ws, driver_ws, task_ws,
-                                   require_git=not checkout)
-    if checkout:
-        return checkout_repositories(entries, checkout, remote, update, clone_depth)
+                                   require_git=not (checkout or prune_branches))
+    if checkout or prune_branches:
+        targets = manage_branches(entries, checkout, remote, update, prune_branches, clone_depth)
+        if checkout or not update:
+            return targets
+        entries = managed_repositories(repos_file, workspace_root, algor_ws, driver_ws, task_ws,
+                                       require_git=False)
 
     for relative, spec, path in entries:
-
+        if prune_branches:
+            if not path.exists():
+                continue
+            validate_repository(path)
         branch = subprocess.run(
             ['git', '-C', str(path), 'symbolic-ref', '--quiet', 'HEAD'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -253,9 +384,14 @@ def update_repositories(repos_file, workspace_root, algor_ws=None, driver_ws=Non
         # decides whether and how this repository can be pulled.
         result = subprocess.run(['git', '-C', str(path), 'pull'])
         if result.returncode:
+            remote = stale_upstream(path)
+            hint = ''
+            if remote:
+                option = f' --remote {shlex.quote(remote)}' if remote != 'origin' else ''
+                hint = f' The upstream branch was deleted. Run --checkout main --prune-branches{option}.'
             raise ValueError(
                 f'{relative}: git pull failed; build will not start. '
-                'Earlier repositories may already have been updated.')
+                'Earlier repositories may already have been updated.' + hint)
     print('[done] managed repository pull complete', flush=True)
 
 
@@ -266,17 +402,24 @@ def main():
     parser.add_argument('--algor-ws')
     parser.add_argument('--driver-ws')
     parser.add_argument('--task-ws')
-    parser.add_argument('--checkout', choices=('dev', 'main'))
-    parser.add_argument('--remote', default='origin')
-    parser.add_argument('--no-update', action='store_true', help='checkout without merging remote updates')
+    parser.add_argument('--checkout', type=branch_name)
+    parser.add_argument('--prune-branches', action='store_true', help='clean up branches deleted upstream')
+    parser.add_argument('--remote', help='remote for checkout/pruning (default: origin)')
+    update = parser.add_mutually_exclusive_group()
+    update.add_argument('--no-update', action='store_true', help='checkout without merging remote updates')
+    update.add_argument('--update-only', action='store_true', help='also update branches when pruning')
     args = parser.parse_args()
     if args.no_update and not args.checkout:
         parser.error('--no-update requires --checkout')
-    if args.remote != 'origin' and not args.checkout:
-        parser.error('--remote requires --checkout')
+    if args.remote not in (None, 'origin') and not (args.checkout or args.prune_branches):
+        parser.error('--remote requires --checkout or --prune-branches')
+    if args.remote is not None and (not args.remote or args.remote.startswith('-')):
+        parser.error('invalid --remote')
+    should_update = not args.no_update if args.checkout else args.update_only or not args.prune_branches
     try:
         update_repositories(args.repos_file, args.workspace_root, args.algor_ws, args.driver_ws, args.task_ws,
-                            checkout=args.checkout, remote=args.remote, update=not args.no_update)
+                            checkout=args.checkout, remote=args.remote or 'origin',
+                            prune_branches=args.prune_branches, update=should_update)
     except (OSError, ValueError, yaml.YAMLError) as exc:
         parser.exit(1, f'[error] {exc}\n')
 

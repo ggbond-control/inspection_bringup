@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from cooperation_workspace import PACKAGES, check
-from update_repositories import (clone_repository, git, managed_repositories,
+from update_repositories import (branch_name, clone_repository, git, managed_repositories,
                                  update_repositories)
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -29,15 +29,19 @@ def arguments():
     parser.add_argument('--check-updates', action='store_true')
     parser.add_argument('--update-current-branch', action='store_true')
     parser.add_argument('--update-only', action='store_true')
-    parser.add_argument('--checkout', choices=('dev', 'main'))
-    parser.add_argument('--remote')
+    parser.add_argument('--checkout', type=branch_name)
+    parser.add_argument('--prune-branches', action='store_true',
+                        help='clean up branches deleted upstream and exit without building')
+    parser.add_argument('--remote', help='remote for checkout/pruning (default: origin)')
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error('build jobs must be a positive integer')
     if args.checkout and (args.fetch_only or args.build_only):
         parser.error('--checkout conflicts with --fetch-only/--build-only')
-    if args.remote and (not args.checkout or args.remote.startswith('-')):
-        parser.error('--remote requires --checkout and a valid remote name')
+    if args.remote is not None and not (args.checkout or args.prune_branches):
+        parser.error('--remote requires --checkout or --prune-branches')
+    if args.remote is not None and (not args.remote or args.remote.startswith('-')):
+        parser.error('invalid --remote')
     for name in ('workspace_root', 'task_workspace', 'repos_file'):
         setattr(args, name, getattr(args, name).expanduser().resolve())
     return args
@@ -71,19 +75,20 @@ def main():
     try:
         check(args.workspace_root, args.task_workspace)
         entries = list(managed_repositories(args.repos_file, args.workspace_root, require_git=False))
-        if not args.build_only and not args.checkout:
+        branch_operation = args.checkout or args.prune_branches
+        if not args.build_only and not branch_operation:
             for relative, spec, path in entries:
                 if not path.exists():
                     print(f'[fetch] clone {relative}', flush=True)
                     clone_repository(path, spec)
         update = args.update_current_branch or args.update_only
-        if update or args.checkout:
+        if update or branch_operation:
             update_repositories(args.repos_file, args.workspace_root,
                                 checkout=args.checkout, remote=args.remote or 'origin',
-                                update=update if args.checkout else True)
-        if not args.no_branch_check or args.check_updates or update or args.checkout:
+                                update=update, prune_branches=args.prune_branches)
+        if not args.no_branch_check or args.check_updates or update or branch_operation:
             repository_status(entries, args.check_updates)
-        if args.fetch_only or args.update_only or args.checkout:
+        if args.fetch_only or args.update_only or branch_operation:
             print('[done] repository operation complete; no build performed', flush=True)
             return 0
         (args.workspace_root / 'src').mkdir(parents=True, exist_ok=True)
