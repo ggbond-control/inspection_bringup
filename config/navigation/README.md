@@ -15,10 +15,8 @@ D1M 的型号文件只开启 RTK 并覆盖 Airy 差异；X30/Cyvet 继承 Mid360
 所有型号的初始配准 score_threshold 统一为 0.5，position 统一为 [0, 0, 0]。
 原始两份完整配置移至 test/fixtures/faster_lio，仅作为迁移回归基准。
 gridmapper 使用 param_default_gridmapper_local/global.yaml 和可选型号差异。
-multi_map_nav 使用 param_default_multi_map_nav.yaml：X30/Cyvet 叠加各自的
-minimum_turning_radius 参数，D1M 叠加插件、膨胀参数和专属 straightening 配置。
-各型号合并结果以原 new_local/straight_local 为基准，并将普通目标的 XY/yaw
-容差覆盖为 0.25；global_costmap 的 footprint 和这两个容差在各型号文件中显式填写。
+multi_map_nav 使用 param_default_multi_map_nav.yaml，公共规划器采用 D1M 的
+SmacStraightPlanner 和完整的 straightening 参数。各型号叠加各自的代价地图与到点容差。
 其他尚未迁移模块仍沿用原文件名和同相对路径的型号覆盖规则。
 
 全局重规划默认 `periodic`，沿用原 Nav2 流程。可在 robot.yaml 中只覆盖一个模式字段：
@@ -123,7 +121,7 @@ D1M 型号层按实机未提交差异记录了：
 | nav_bridge 的 robot_type 从 x30 改为 d1m | models/d1m/navigate.yaml 选择 param_d1m_nav_bridge.yaml；子 launch 映射到 D1M 实现 |
 | SLAM launch 默认配置从 mid360.yaml 改为 airy.yaml | 公共 default 叠加 param_d1m_faster_lio.yaml，合并后传给子模块 launch |
 | local_planner launch 默认配置从 x30.yaml 改为 d1m.yaml | 各型号选择相同的 param_default_local_planner.yaml，再叠加对应型号运动模型及参数 |
-| D1M 使用 straight_local，X30/Cyvet 使用 new_local | param_default_multi_map_nav.yaml 叠加 param_<model>_multi_map_nav.yaml；straightening 只在 D1M 型号层定义 |
+| D1M 使用 straight_local，X30/Cyvet 原先使用 new_local | param_default_multi_map_nav.yaml 统一使用 D1M 的 SmacStraightPlanner 和 straightening 参数 |
 
 历史基线及型号参数与对应实机文件按解析后的完整字典比对；注释、缩进和空行
 不参与参数比较。Livox 未出现在 D1M 启动序列中，公共 JSON 作为可选完整基线

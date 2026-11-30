@@ -20,9 +20,9 @@ Cyvet currently inherits the Mid360 defaults. Bringup merges these layers into
 one snapshot passed to the existing SLAM launch.
 Multi-map navigation uses `config/navigation/param_default_multi_map_nav.yaml`
 with `config/models/<model>/navigation/param_<model>_multi_map_nav.yaml`.
-X30/Cyvet retain the original `new_local` settings; D1M retains `straight_local`,
-including its own planner plugin and `straightening` parameters. The merged
-snapshot is selected by `global_planner.config` and passed to the child launch as `params_path`.
+All models inherit D1M's `SmacStraightPlanner` and `straightening` parameters.
+Model files supply costmap and arrival settings. The merged snapshot is selected
+by `global_planner.config` and passed to the child launch as `params_path`.
 Local planning uses `config/navigation/param_default_local_planner.yaml` plus
 `param_<model>_local_planner.yaml` in each model directory. The complete `flat`,
 `offroad`, and `initialModel` settings live only in model files. Shared defaults

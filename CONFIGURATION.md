@@ -301,7 +301,7 @@ navigation:
 上述片段用于 robot.yaml；公共或型号 navigate.yaml 中从 terrain 字段开始填写。
 默认 terrain 选择 param_default_gridmapper_local.yaml，参数值及 local 模式保持不变。
 
-### multi_map_nav 公共参数与插件差异
+### multi_map_nav 公共参数与型号覆盖
 
 公共入口为 `config/navigation/param_default_multi_map_nav.yaml`，按以下顺序合并：
 
@@ -312,26 +312,12 @@ param_default_multi_map_nav.yaml
   → 参数快照，通过 params_path 传给子 launch
 ```
 
-公共参数以原 new_local 为基准；X30/Cyvet 最终参数与原 new_local 一致，
-D1M 与原 straight_local 一致，但各型号的 normal_xy_tolerance 和
-normal_yaw_tolerance 均按当前要求覆盖为 0.25（分别为米和弧度）。
-各型号文件均显式维护 global_costmap 的 footprint 及上述两个容差字段，
-即使 footprint 与 default 相同也保留。local_costmap 的 footprint 仍继承 default。
-型号文件按字段覆盖，其他节点及 planner_server
-未被覆盖的通用参数继续继承。仅 GridBased.plugin 这个字段切换插件类型，
-不会增加第二个 planner_server，也不在运行中直接替换插件。
-
-| 参数 | 公共默认 / X30 / Cyvet | D1M 覆盖 |
-| --- | --- | --- |
-| inflation_layer.cost_scaling_factor | 5.0 | 3.0 |
-| inflation_layer.inflation_radius | 0.25 | 0.8 |
-| GridBased.cost_travel_multiplier | 10.0 | 2.0 |
-| GridBased.plugin | nav2_smac_planner::SmacPlanner2D | smac_straight_planner::SmacStraightPlanner |
-
-D1M 独有的完整 `straightening` 配置只保存在 D1M 型号文件中，不放进 default。
-原 new_local 独有的 `minimum_turning_radius: 0.0` 放在 X30/Cyvet 型号文件中，
-避免带入 D1M。没有 robot.yaml 时使用公共配置，不额外添加型号专属参数。
-原始两份配置移至 `test/fixtures/multi_map_nav/` 用于完整参数回归比对。
+公共 `GridBased` 采用 D1M 的 `smac_straight_planner::SmacStraightPlanner`，
+包括 `cost_travel_multiplier: 2.0` 和完整的 `straightening` 参数。
+各型号继承同一套规划器参数，并按型号覆盖代价地图和到点容差。
+公共全局代价地图的膨胀半径为 0.25 m，D1M 覆盖为 0.8 m。
+对应的代价缩放因子分别为 5.0 和 3.0。
+未配置 robot.yaml 时直接使用公共配置。
 
 所有型号的 `global_planner.config` 使用同一公共入口（Cyvet 直接继承公共选择）。
 bringup 合并 default、型号及单机参数后，将生成文件通过子 launch 的 params_path 传入。

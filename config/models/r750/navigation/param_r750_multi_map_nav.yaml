@@ -10,11 +10,6 @@ local_costmap:
     ros__parameters:
       footprint: "[[0.14, 0.12], [0.14, -0.12], [-0.14, -0.12], [-0.14, 0.12]]"
 
-planner_server:
-  ros__parameters:
-    GridBased:
-      minimum_turning_radius: 0.0
-
 multi_map_nav_node:
   ros__parameters:
     normal_xy_tolerance: 0.2   # Position tolerance (meters)
