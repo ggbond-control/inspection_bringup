@@ -324,7 +324,7 @@ class CooperationWorkspace(unittest.TestCase):
         self.assertFalse(list(unit_dir.glob('*.service')))
         self.assertFalse(list(install.glob('run_*.sh')))
 
-    def test_build_selects_nine_packages_in_new_root_with_clean_underlay(self):
+    def test_build_selects_managed_packages_in_new_root_with_clean_underlay(self):
         # Actual ROS underlay and minimal installed interfaces; fake colcon only.
         prefix = self.task / 'install/inspection_interfaces'
         index = prefix / 'share/ament_index/resource_index/packages'
