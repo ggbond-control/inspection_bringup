@@ -15,6 +15,9 @@ global_costmap:
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: True
+      terrain_obstacle_layer:
+        confirmation_votes: 2  # 近5帧内至少2帧确认即入图，减少人员微动导致的拒收
+        confirmation_radius_scale: 2.0  # 投票匹配半径缩放（0.1m * 2.0 = 0.2m）
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 5.0
@@ -125,7 +128,7 @@ multi_map_nav_node:
     global_blockage_max_wait_sec: 60.0  # Independent confirmation deadline; must exceed confirm_sec
     global_blockage_clear_mode: 1  # 1: observed free; 2: timed; 3: task waypoint succeeded
     global_blockage_clear_sec: 60.0  # Mode 2 only; seconds since costmap insertion
-    event_replan_max_replans: 2  # Per segment; excludes its first plan
+    event_replan_max_replans: 3  # Per segment; excludes its first plan
     event_replan_cooldown: 2.0  # Seconds between accepted plan and retry
     event_replan_server_timeout_ms: 1000  # Action acknowledgement timeout for the event behavior tree
     event_replan_planning_timeout: 10.0
