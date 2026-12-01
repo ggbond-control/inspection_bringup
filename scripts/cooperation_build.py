@@ -16,7 +16,7 @@ SCRIPTS = Path(__file__).resolve().parent
 def arguments():
     task = SCRIPTS.parent.parent.parent
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target_package', nargs='?', help='default: all nine cooperation packages')
+    parser.add_argument('target_package', nargs='?', help='default: all managed cooperation packages')
     parser.add_argument('--workspace-root', type=Path, default=task.parent / 'cooperation_ws')
     parser.add_argument('--task-workspace', type=Path, default=task)
     parser.add_argument('--repos-file', type=Path, default=SCRIPTS.parent / 'config/cooperation_deps.repos')

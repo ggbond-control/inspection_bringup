@@ -13,6 +13,7 @@ from bringup_config import load_config, read_yaml
 
 PACKAGES = (
     'capability_mission_planner', 'fleet_leader_election', 'mission_execution_agent',
+    'fleet_traffic_client',
     'swarm_protocol', 'swarm_consensus', 'swarm_mission_planner',
     'swarm_execution_agent', 'swarm_mqtt_transport', 'swarm_mission_coordinator',
 )
