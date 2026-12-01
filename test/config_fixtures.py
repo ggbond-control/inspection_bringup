@@ -6,9 +6,10 @@ from pathlib import Path
 def package_prefix(directory):
     prefix = Path(directory) / 'packages'
     files = {
-        'fleet_leader_election': ['package.xml'],
-        'capability_mission_planner': ['package.xml'],
-        'mission_execution_agent': ['package.xml'],
+        'coordination_robot_election': ['package.xml'],
+        'coordination_robot_planner': ['package.xml'],
+        'coordination_robot_agent': ['package.xml'],
+        'coordination_robot_traffic': ['package.xml'],
         'swarm_protocol': ['package.xml'],
         'swarm_consensus': ['package.xml'],
         'swarm_mission_coordinator': ['package.xml'],

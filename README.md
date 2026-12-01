@@ -285,11 +285,13 @@ ros2 launch inspection_bringup platform_bridge.launch.py
 
 Device cooperation runs in a separate `/home/cat/Workspace/cooperation_ws`.
 Bringup, TaskHub, Platform Bridge and the single copy of `inspection_interfaces`
-remain in `task_ws`. The dispatch Server remains on its server host.
+remain in `task_ws`. The coordination Server and its traffic library remain on the server host.
 
 Choose `system.cooperation.mode: disabled | coordination | swarm` in
-`config/robot.yaml`. Only the selected stack starts. Coordination runs
-`fleet_leader_election`, `capability_mission_planner`, and `mission_execution_agent`.
+`config/robot.yaml`. Only the selected stack starts. Coordination installs `coordination_robot_election`, `coordination_robot_planner`,
+`coordination_robot_agent`, and the `coordination_robot_traffic` library. It runs
+three nodes; their ROS names remain `fleet_leader_election`,
+`capability_mission_planner`, and `mission_execution_agent`.
 Swarm installs six packages (including the `swarm_protocol` library) and runs five
 nodes. Identity, capabilities, MQTT, ROS domain and middleware still come from
 Bringup's existing device configuration.
@@ -302,11 +304,14 @@ src/inspection_bringup/scripts/build_inspection.sh -j4
 src/inspection_bringup/scripts/build_cooperation.sh -j4
 ```
 
-The cooperation builder fetches/builds all nine device packages by default.
+The cooperation builder fetches/builds all ten device packages (four `coordination_robot_*` and six `swarm_*`) by default.
 It reuses the existing repository helper and supports the same update options as
 `build_inspection.sh`, including
 `--fetch-only`, `--build-only`, `--check-updates`, `--update-only`, `--checkout`, `--prune-branches`,
-`--repos-file` and `--rosdep`. Existing repositories are not updated automatically.
+`--repos-file` and `--rosdep`.
+
+The planner always builds with `-DCMAKE_BUILD_TYPE=Release`; `-j4` sets build
+parallelism. Commit/push the renamed repositories before fetching on devices.
 Use `--workspace-root` and `--task-workspace` for nonstandard locations. Build
 outputs are always under the destination workspace, never under `src`.
 The cooperation builder sources ROS and task_ws's `local_setup.bash`, without
@@ -314,7 +319,7 @@ following older workspace setup chains. Do not source cooperation_ws while
 building task_ws. After changing interface definitions, rebuild task_ws before
 rebuilding cooperation_ws.
 
-### Migrating an existing device
+### Moving current packages from task_ws
 
 Perform this maintenance with no active fleet mission. End/reset the round,
 stop `system` (and `cooperation` if already installed), and close any manual/tmux
@@ -348,8 +353,8 @@ explicit `--agent-data`, `--election-data`, `--swarm-data` source options for a
 nonstandard existing deployment; `--swarm-data` is the base before robot_id.
 
 Coordination mode stores data in each ROS package's `runtime` directory, for example
-`cooperation_ws/src/mission_execution_agent/runtime` and
-`cooperation_ws/src/fleet_leader_election/runtime`. Swarm mode uses the single
+`cooperation_ws/src/coordination_robot_agent/runtime` and
+`cooperation_ws/src/coordination_robot_election/runtime`. Swarm mode uses the single
 `system.cooperation.swarm.data_root` directory, defaulting to
 `cooperation_ws/src/swarm_mission_coordinator/runtime`, and a sibling `reports`
 directory. Source-adjacent data moves with its repository.

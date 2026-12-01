@@ -144,7 +144,8 @@ def launch_actions(config):
         f"robot={config.get('cooperation', {}).get('robot_id', 'unset')}"
     ))]
     required = {
-        'coordination': ('fleet_leader_election', 'capability_mission_planner', 'mission_execution_agent'),
+        'coordination': ('coordination_robot_election', 'coordination_robot_planner',
+                         'coordination_robot_agent', 'coordination_robot_traffic'),
         'swarm': ('swarm_protocol', 'swarm_consensus', 'swarm_mission_coordinator',
                   'swarm_mqtt_transport', 'swarm_mission_planner', 'swarm_execution_agent'),
     }.get(cooperation_mode, ())
@@ -156,14 +157,14 @@ def launch_actions(config):
                                'build and source cooperation_ws first') from exc
     if cooperation_mode == "coordination":
         actions.append(Node(
-            package="fleet_leader_election",
-            executable="fleet_leader_election_node",
+            package="coordination_robot_election",
+            executable="coordination_robot_election_node",
             name="fleet_leader_election",
             output="screen",
             parameters=[{
                 "robot_id": str(config["cooperation"]["robot_id"]),
                 "cluster_id": str(_value(coordination, "election", "cluster_id", "inspection-fleet")),
-                "data_root": str(_value(coordination, "election", "data_root", "~/fleet_leader_election/runtime")),
+                "data_root": str(_value(coordination, "election", "data_root", "")),
                 "heartbeat_interval_seconds": float(_value(coordination, "election", "heartbeat_interval_seconds", 0.25)),
                 "election_timeout_seconds": float(_value(coordination, "election", "election_timeout_seconds", 1.0)),
                 "election_timeout_step_seconds": float(_value(coordination, "election", "election_timeout_step_seconds", 0.15)),
@@ -172,14 +173,14 @@ def launch_actions(config):
             }],
         ))
         actions.append(Node(
-            package="capability_mission_planner",
-            executable="capability_mission_planner_node",
+            package="coordination_robot_planner",
+            executable="coordination_robot_planner_node",
             name="capability_mission_planner",
             output="screen",
         ))
         actions.append(Node(
-            package="mission_execution_agent",
-            executable="mission_execution_agent_node",
+            package="coordination_robot_agent",
+            executable="coordination_robot_agent_node",
             name="mission_execution_agent",
             output="screen",
             parameters=[{
@@ -194,16 +195,11 @@ def launch_actions(config):
                 "task_hub_status_service": str(_value(
                     coordination, "agent", "task_hub_status_service", "/get_status"
                 )),
-                "planning_leader": bool(_value(coordination, "agent", "planning_leader", False)),
-                "leader_epoch": int(_value(coordination, "agent", "leader_epoch", 0)),
                 "heartbeat_period_seconds": float(_value(
                     coordination, "agent", "heartbeat_period_seconds", 1.0
                 )),
                 "odometry_max_age_seconds": float(_value(
                     coordination, "agent", "odometry_max_age_seconds", 3.0
-                )),
-                "map_root_directory": str(_value(
-                    config, "mqtt", "map_root_directory", "/home/cat/Workspace/Maps"
                 )),
                 "auto_execute": bool(_value(
                     coordination, "agent", "auto_execute", False
@@ -254,7 +250,7 @@ def launch_actions(config):
                     coordination,
                     "agent",
                     "data_root",
-                    "~/.ros/mission_execution_agent",
+                    "",
                 )),
             }],
         ))

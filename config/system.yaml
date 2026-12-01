@@ -19,7 +19,6 @@ cooperation:
   coordination:
     agent:
       heartbeat_topic: /mission_execution/heartbeat
-      fleet_state_topic: /fleet/state
       odometry_topic: /odometry_multi_maps
       odometry_max_age_seconds: 3.0
       task_hub_status_service: /get_status
@@ -37,10 +36,10 @@ cooperation:
       task_addition_retry_seconds: 2.0
       task_addition_response_timeout_seconds: 60.0
       task_event_resend_seconds: 2.0
-      data_root: /home/cat/Workspace/cooperation_ws/src/mission_execution_agent/runtime
+      data_root: /home/cat/Workspace/cooperation_ws/src/coordination_robot_agent/runtime
     election:
       cluster_id: company2-fleet
-      data_root: /home/cat/Workspace/cooperation_ws/src/fleet_leader_election/runtime
+      data_root: /home/cat/Workspace/cooperation_ws/src/coordination_robot_election/runtime
       heartbeat_interval_seconds: 0.25
       election_timeout_seconds: 1.0
       election_timeout_step_seconds: 0.15
