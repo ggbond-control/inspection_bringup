@@ -36,6 +36,26 @@ robot_id: D1M-A
 #     port: 1883
 #     username: "your-username"
 #     password: "your-password"
+#   # Shared connection for gimbal, thermal and smoke. Inherits other defaults.
+#   sensor_gimbal:
+#     device:
+#       device_ip: "192.168.168.64"
+#       device_port: 8000
+#       hk_isapi_port: 80
+#       username: "admin"
+#       password: "YOUR_CAMERA_PASSWORD"
+#       login_mode: 0
+#   # Replaces the ENTIRE stream list; include both visible and infrared streams.
+#   live_stream:
+#     streams:
+#       - identifier: gimbal/vis
+#         name: 可见光摄像头
+#         rtsp_url: "rtsp://admin:YOUR_CAMERA_PASSWORD@192.168.168.64:554/Streaming/Channels/102"
+#         enabled: true
+#       - identifier: gimbal/ir
+#         name: 红外摄像头
+#         rtsp_url: "rtsp://admin:YOUR_CAMERA_PASSWORD@192.168.168.64:554/Streaming/Channels/201"
+#         enabled: true
 #   # Algorithm MQTT has independent connection settings; override if used.
 #   algorithm_mqtt:
 #     host: mqtt.example.com
@@ -46,6 +66,8 @@ robot_id: D1M-A
 # navigation:
 #   # D1M G90 receiver and NTRIP overrides; keep credentials on this device.
 #   gnss:
+#     ntrip: true  # Allows local account login only when SLAM rtk.enable is also true.
+#     # Readiness follows the actual NTRIP startup automatically; no nodes override needed.
 #     parameters:
 #       gnss_device:
 #         ros__parameters:
@@ -62,12 +84,23 @@ robot_id: D1M-A
 #     parameters:
 #       laser_mapping:
 #         ros__parameters:
+#           rtk:
+#             enable: false  # Disables SLAM RTK and local NTRIP login, even with saved credentials.
 #           initial_alignment:
 #             # Initial localization guess, not the LiDAR mounting extrinsics.
 #             position: [1.0, 2.0, 0.0]  # [x, y, z], meters; replace with actual values
 #             yaw: 90.0                 # Heading in DEGREES, not radians
 #           navigation_health:
 #             data_timeout: 0.3  # 雷达数据/处理结果超时（s）；独立于地形超时
+#             max_position_speed_mps: 20.0  # 三维位置速度严格超过此值时报不可用（m/s）
+#             lidar:  # 仅健康上报使用，与下方/其他位置的 rtk 参数独立
+#               min_points: 400
+#               min_effective_points: 200
+#               min_inlier_ratio: 0.15
+#               max_residual_rms: 0.25  # m
+#               max_position_correction: 0.5  # m
+#               max_rotation_correction_deg: 5.0
+#               recovery_frames: 5
 #   # Cyvet only (set model: cyvet above). D1M does not start a Livox driver.
 #   # Cyvet inherits MID360s by default. Select this complete file for MID360:
 #   livox:
@@ -112,8 +145,13 @@ robot_id: D1M-A
 #       multi_map_nav_node:
 #         ros__parameters:
 #           global_replanning_mode: event_driven  # 默认 periodic；重启导航后生效
+#           global_blockage_replan: true  # 默认 false，支持 periodic 和 event_driven
+#           global_blockage_clear_mode: 1  # 1 保留至观测畅通；2 定时；3 任务航点成功后清除
+#           global_blockage_clear_sec: 60.0  # 仅模式 2 生效，从封堵入图开始计时
+#           global_blockage_confirm_sec: 20.0  # 路线持续封堵且局部无路的确认时间（秒）
+#           global_blockage_max_wait_sec: 60.0  # 确认阶段总等待上限，必须大于确认时间
 #           event_replan_max_replans: 2
-#           event_replan_server_timeout_ms: 1000  # 请求应答超时，毫秒；仅事件模式
+#           event_replan_server_timeout_ms: 1000  # 事件行为树的请求应答超时（毫秒）
 #   local_planner:
 #     parameters:
 #       localPlanner:

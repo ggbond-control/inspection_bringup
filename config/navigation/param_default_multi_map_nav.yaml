@@ -1,4 +1,4 @@
-# Shared parameters with X30/Cyvet defaults; plugin-specific fields live in model files.
+# Shared multi-map navigation parameters with the D1M global planner defaults.
 global_costmap:
   global_costmap:
     ros__parameters:
@@ -15,6 +15,9 @@ global_costmap:
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: True
+      terrain_obstacle_layer:
+        confirmation_votes: 2  # 近5帧内至少2帧确认即入图，减少人员微动导致的拒收
+        confirmation_radius_scale: 2.0  # 投票匹配半径缩放（0.1m * 2.0 = 0.2m）
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 5.0
@@ -46,7 +49,7 @@ planner_server:
     expected_planner_frequency: 2.0
     planner_plugins: ["GridBased"]
     GridBased:
-      plugin: "nav2_smac_planner::SmacPlanner2D"
+      plugin: "smac_straight_planner::SmacStraightPlanner"
       tolerance: 0.1
       downsample_costmap: false
       downsampling_factor: 1
@@ -54,8 +57,21 @@ planner_server:
       max_iterations: 1000000
       max_on_approach_iterations: 1000
       max_planning_time: 5.0
-      cost_travel_multiplier: 10.0
+      cost_travel_multiplier: 2.0
       use_final_approach_orientation: false
+      straightening:
+        output_spacing: 0.05
+        collision_check_step: 0.025
+        min_clearance: 0.02  # Extra distance beyond the already padded footprint
+        max_shortcut_length: 20.0
+        shortcut_candidate_spacing: 0.25
+        max_cost_ratio: 1.05
+        max_center_cost: 252
+        peak_cost_tolerance: 5
+        corner_radius: 0.4  # Preferred fillet radius; shorten in short segments
+        min_corner_angle: 0.17453292519943295  # 10 degrees
+        max_corner_angle: 2.6179938779914944   # 150 degrees
+        max_shortcut_time: 1.0  # Optimization only; final validation is mandatory
       smoother:
         max_iterations: 1000
         w_smooth: 0.3
@@ -107,9 +123,14 @@ multi_map_nav_node:
   ros__parameters:
     # periodic preserves the original Nav2 behavior; event_driven is opt-in.
     global_replanning_mode: periodic
-    event_replan_max_replans: 2  # Per segment; excludes its first plan
+    global_blockage_replan: false  # Opt-in for either global replanning mode
+    global_blockage_confirm_sec: 20.0  # Seconds with the current route blocked and no local bypass
+    global_blockage_max_wait_sec: 60.0  # Independent confirmation deadline; must exceed confirm_sec
+    global_blockage_clear_mode: 1  # 1: observed free; 2: timed; 3: task waypoint succeeded
+    global_blockage_clear_sec: 60.0  # Mode 2 only; seconds since costmap insertion
+    event_replan_max_replans: 3  # Per segment; excludes its first plan
     event_replan_cooldown: 2.0  # Seconds between accepted plan and retry
-    event_replan_server_timeout_ms: 1000  # Action acknowledgement timeout; event mode only
+    event_replan_server_timeout_ms: 1000  # Action acknowledgement timeout for the event behavior tree
     event_replan_planning_timeout: 10.0
     event_replan_recovery_timeout: 30.0  # Persistent blockage; not reset by a new path
     event_replan_deviation_distance: 1.0  # Metres from the cached path

@@ -6,6 +6,9 @@ BRINGUP_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DEFAULT_REPOS_FILE="${BRINGUP_DIR}/config/inspection_deps.repos"
 WORKSPACE_ROOT="$(cd "${BRINGUP_DIR}/../.." && pwd)"
 TARGET_PACKAGE="inspection_bringup"
+TARGET_PACKAGE_SET=0
+SELECT_PACKAGES=()
+REPOSITORY_SELECTORS=()
 FETCH_ONLY=0
 BUILD_ONLY=0
 RUN_ROSDEP=0
@@ -16,6 +19,7 @@ CHECK_UPDATES=0
 UPDATE_CURRENT_BRANCH=0
 UPDATE_ONLY=0
 CHECKOUT=""
+PRUNE_BRANCHES=0
 CHECKOUT_REMOTE="origin"
 REMOTE_SELECTED=0
 
@@ -25,6 +29,8 @@ Usage: build_inspection.sh [options] [target_package]
 
 Options:
   -j N, -jN, --jobs N   Build jobs per package (positive integer, default: 1).
+  --select PKG [...]    Incrementally build only these ROS packages (--packages-select),
+                        reusing installed dependencies and skipping repository fetching.
   --fetch-only          Clone missing repositories and exit.
   --build-only          Skip repository cloning.
   --rosdep             Run rosdep install before building.
@@ -34,14 +40,17 @@ Options:
   --update-current-branch
                       Run git pull in managed repositories, then build.
   --update-only        Update current branches and exit without building.
-  --checkout dev|main  Switch managed repositories to remote-backed dev/main branches and exit.
+  --checkout BRANCH    Switch managed repositories to a remote-backed branch and exit.
                       main resolves manifest main_branch/version, then a unique main/jazzy/master.
                       Add an update option for fast-forward synchronization.
-  --remote NAME        Checkout remote (default: origin); requires --checkout.
+  --prune-branches     Clean up branches deleted upstream and exit without building.
+  --remote NAME        Remote for checkout/pruning (default: origin).
+  --repo NAME_OR_PATH   Limit checkout, pruning or update-only to a manifest path or unique directory name (repeatable).
   -h, --help           Show this help.
 
 Build behavior:
-  Uses only: colcon build --packages-up-to <target> --symlink-install
+  Uses: colcon build --packages-up-to <target> --symlink-install
+  With --select: uses colcon build --packages-select <pkg...> --symlink-install
   It never runs a bare global colcon build.
   Builds all CMake packages in Release mode, one package at a time.
   Uses -j1 by default; -j/--jobs overrides the BUILD_JOBS environment variable.
@@ -50,7 +59,7 @@ Build behavior:
   Managed repository branches are printed by default; checkout is opt-in.
   --check-updates adds remote fetch/status checks but never pulls or checks out.
   Without --checkout, updates use plain git pull and respect Git configuration.
-  Checkout processes repositories independently; missing remote dev branches are skipped.
+  Checkout processes repositories independently and skips missing remote branches.
   Local edits are allowed when Git can preserve them during checkout/update.
   With --checkout, updates only fast-forward; local commits are never reset.
   --checkout always exits without building, including when combined with update options.
@@ -77,6 +86,26 @@ while [[ $# -gt 0 ]]; do
       ;;
     --jobs=*)
       BUILD_JOBS="${1#--jobs=}"
+      shift
+      ;;
+    --select)
+      shift
+      if [[ $# -eq 0 || "$1" == -* ]]; then
+        echo "error: --select requires at least one ROS package name" >&2
+        exit 2
+      fi
+      while [[ $# -gt 0 && "$1" != -* ]]; do
+        SELECT_PACKAGES+=("$1")
+        shift
+      done
+      ;;
+    --select=*)
+      pkg="${1#--select=}"
+      if [[ -z "${pkg}" ]]; then
+        echo "error: --select requires at least one ROS package name" >&2
+        exit 2
+      fi
+      SELECT_PACKAGES+=("${pkg}")
       shift
       ;;
     --fetch-only)
@@ -127,14 +156,30 @@ while [[ $# -gt 0 ]]; do
     --checkout=*)
       CHECKOUT="${1#--checkout=}"
       if [[ -z "${CHECKOUT}" ]]; then
-        echo "error: --checkout requires dev or main" >&2
+        echo "error: --checkout requires a branch name" >&2
         exit 2
       fi
+      shift
+      ;;
+    --prune-branches)
+      PRUNE_BRANCHES=1
       shift
       ;;
     --remote=*)
       CHECKOUT_REMOTE="${1#--remote=}"
       REMOTE_SELECTED=1
+      shift
+      ;;
+    --repo)
+      if [[ $# -lt 2 || -z "$2" || "$2" == -* ]]; then
+        echo "error: --repo requires a module name or path" >&2
+        exit 2
+      fi
+      REPOSITORY_SELECTORS+=("$2")
+      shift 2
+      ;;
+    --repo=*)
+      REPOSITORY_SELECTORS+=("${1#--repo=}")
       shift
       ;;
     --repos-file)
@@ -156,6 +201,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     *)
       TARGET_PACKAGE="$1"
+      TARGET_PACKAGE_SET=1
       shift
       ;;
   esac
@@ -171,21 +217,58 @@ if [[ "${FETCH_ONLY}" -eq 1 && "${BUILD_ONLY}" -eq 1 ]]; then
   exit 2
 fi
 
-if [[ -n "${CHECKOUT}" && "${CHECKOUT}" != "dev" && "${CHECKOUT}" != "main" ]]; then
-  echo "error: --checkout must be dev or main" >&2
-  exit 2
+if [[ -n "${CHECKOUT}" ]]; then
+  if [[ "${CHECKOUT}" == -* ]] ||
+     ! validated_checkout="$(git check-ref-format --branch "${CHECKOUT}" 2>/dev/null)" ||
+     [[ "${validated_checkout}" != "${CHECKOUT}" ]]; then
+    echo "error: invalid --checkout branch name: '${CHECKOUT}'" >&2
+    exit 2
+  fi
 fi
 if [[ -n "${CHECKOUT}" && ( "${FETCH_ONLY}" -eq 1 || "${BUILD_ONLY}" -eq 1 ) ]]; then
   echo "error: --checkout conflicts with --fetch-only/--build-only" >&2
   exit 2
 fi
-if [[ "${REMOTE_SELECTED}" -eq 1 && -z "${CHECKOUT}" ]]; then
-  echo "error: --remote requires --checkout" >&2
+if [[ "${REMOTE_SELECTED}" -eq 1 && -z "${CHECKOUT}" && "${PRUNE_BRANCHES}" -eq 0 ]]; then
+  echo "error: --remote requires --checkout or --prune-branches" >&2
+  exit 2
+fi
+if [[ ${#REPOSITORY_SELECTORS[@]} -gt 0 && -z "${CHECKOUT}" && "${PRUNE_BRANCHES}" -eq 0 && "${UPDATE_ONLY}" -eq 0 ]]; then
+  echo "error: --repo requires --checkout, --prune-branches or --update-only" >&2
   exit 2
 fi
 if [[ -z "${CHECKOUT_REMOTE}" || "${CHECKOUT_REMOTE}" == -* ]]; then
   echo "error: invalid --remote" >&2
   exit 2
+fi
+
+if [[ ${#SELECT_PACKAGES[@]} -gt 0 ]]; then
+  if [[ "${TARGET_PACKAGE_SET}" -eq 1 ]]; then
+    echo "error: --select cannot be combined with a positional target_package" >&2
+    exit 2
+  fi
+  if [[ "${FETCH_ONLY}" -eq 1 || "${UPDATE_CURRENT_BRANCH}" -eq 1 || "${UPDATE_ONLY}" -eq 1 || "${CHECK_UPDATES}" -eq 1 || -n "${CHECKOUT}" || "${PRUNE_BRANCHES}" -eq 1 ]]; then
+    echo "error: --select cannot fetch or update repositories" >&2
+    exit 2
+  fi
+  deduped_select=()
+  for pkg in "${SELECT_PACKAGES[@]}"; do
+    if [[ ! "${pkg}" =~ ^[a-zA-Z0-9_]+$ ]]; then
+      echo "error: --select expects ROS package names, not repository paths: '${pkg}'" >&2
+      exit 2
+    fi
+    already_selected=0
+    for existing in "${deduped_select[@]}"; do
+      if [[ "${existing}" == "${pkg}" ]]; then
+        already_selected=1
+        break
+      fi
+    done
+    if [[ "${already_selected}" -eq 0 ]]; then
+      deduped_select+=("${pkg}")
+    fi
+  done
+  SELECT_PACKAGES=("${deduped_select[@]}")
 fi
 
 if [[ ! -f "${REPOS_FILE}" ]]; then
@@ -198,7 +281,7 @@ if [[ ! -d "${WORKSPACE_ROOT}/src" ]]; then
 fi
 
 fetch_missing_repositories() {
-  python3 - "$WORKSPACE_ROOT" "$REPOS_FILE" "$CHECKOUT_REMOTE" "$CHECKOUT" "$SCRIPT_DIR" <<'PY'
+  python3 - "$WORKSPACE_ROOT" "$REPOS_FILE" "$CHECKOUT_REMOTE" "$CHECKOUT" "$SCRIPT_DIR" "${REPOSITORY_SELECTORS[@]}" <<'PY'
 import os
 import sys
 from pathlib import Path
@@ -206,7 +289,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, sys.argv[5])
-from update_repositories import clone_repository
+from update_repositories import clone_repository, select_repository_paths
 
 workspace_root = sys.argv[1]
 repos_file = sys.argv[2]
@@ -220,7 +303,13 @@ repositories = data.get("repositories", {})
 if not repositories:
     raise SystemExit(f"no repositories found in {repos_file}")
 
-for rel_path, spec in repositories.items():
+try:
+    selected = select_repository_paths(repositories, sys.argv[6:])
+except ValueError as exc:
+    raise SystemExit(f'[error] {exc}')
+
+for rel_path in selected:
+    spec = repositories[rel_path]
     relative_path = Path(rel_path)
     if relative_path.is_absolute() or '..' in relative_path.parts or len(relative_path.parts) < 2:
         raise SystemExit(f'invalid managed repository path: {rel_path}')
@@ -246,12 +335,15 @@ PY
 }
 
 print_repository_branches() {
-  python3 - "$WORKSPACE_ROOT" "$REPOS_FILE" "$CHECK_UPDATES" <<'PY'
+  python3 - "$WORKSPACE_ROOT" "$REPOS_FILE" "$CHECK_UPDATES" "$SCRIPT_DIR" "${REPOSITORY_SELECTORS[@]}" <<'PY'
 import os
 import subprocess
 import sys
 
 import yaml
+
+sys.path.insert(0, sys.argv[4])
+from update_repositories import select_repository_paths
 
 workspace_root = sys.argv[1]
 repos_file = sys.argv[2]
@@ -317,7 +409,7 @@ def update_status(repo_path):
     return f"upstream={upstream} {state}"
 
 
-for rel_path in repositories:
+for rel_path in select_repository_paths(repositories, sys.argv[5:]):
     abs_path = os.path.join(workspace_root, rel_path)
 
     if not os.path.exists(abs_path):
@@ -343,11 +435,24 @@ PY
 
 update_current_branches() {
   local options=()
+  local repo
+  for repo in "${REPOSITORY_SELECTORS[@]}"; do
+    options+=("--repo=${repo}")
+  done
   if [[ -n "${CHECKOUT}" ]]; then
-    options+=(--checkout "${CHECKOUT}" --remote "${CHECKOUT_REMOTE}")
+    options+=(--checkout "${CHECKOUT}")
     if [[ "${UPDATE_CURRENT_BRANCH}" -eq 0 ]]; then
       options+=(--no-update)
     fi
+  fi
+  if [[ "${PRUNE_BRANCHES}" -eq 1 ]]; then
+    options+=(--prune-branches)
+  fi
+  if [[ "${UPDATE_ONLY}" -eq 1 || ( "${PRUNE_BRANCHES}" -eq 1 && -z "${CHECKOUT}" && "${UPDATE_CURRENT_BRANCH}" -eq 1 ) ]]; then
+    options+=(--update-only)
+  fi
+  if [[ -n "${CHECKOUT}" || "${PRUNE_BRANCHES}" -eq 1 ]]; then
+    options+=(--remote "${CHECKOUT_REMOTE}")
   fi
   python3 "${SCRIPT_DIR}/update_repositories.py" \
     --workspace-root "${WORKSPACE_ROOT}" --repos-file "${REPOS_FILE}" "${options[@]}"
@@ -363,11 +468,11 @@ source_if_exists() {
   fi
 }
 
-if [[ "${BUILD_ONLY}" -eq 0 && -z "${CHECKOUT}" ]]; then
+if [[ "${BUILD_ONLY}" -eq 0 && -z "${CHECKOUT}" && "${PRUNE_BRANCHES}" -eq 0 && ${#SELECT_PACKAGES[@]} -eq 0 ]]; then
   fetch_missing_repositories
 fi
 
-if [[ "${UPDATE_CURRENT_BRANCH}" -eq 1 || -n "${CHECKOUT}" ]]; then
+if [[ "${UPDATE_CURRENT_BRANCH}" -eq 1 || -n "${CHECKOUT}" || "${PRUNE_BRANCHES}" -eq 1 ]]; then
   update_current_branches
 fi
 
@@ -377,6 +482,11 @@ fi
 
 if [[ -n "${CHECKOUT}" ]]; then
   echo "[done] checkout complete; no build performed"
+  exit 0
+fi
+
+if [[ "${PRUNE_BRANCHES}" -eq 1 ]]; then
+  echo "[done] pruning complete; no build performed"
   exit 0
 fi
 
@@ -398,12 +508,18 @@ if [[ "${RUN_ROSDEP}" -eq 1 ]]; then
   rosdep install --from-paths "${WORKSPACE_ROOT}/src" --ignore-src -r -y
 fi
 
-echo "[build] target package: ${TARGET_PACKAGE}"
+if [[ ${#SELECT_PACKAGES[@]} -gt 0 ]]; then
+  COLCON_SELECT_ARGS=(--packages-select "${SELECT_PACKAGES[@]}")
+  echo "[build] selected packages: ${SELECT_PACKAGES[*]}"
+else
+  COLCON_SELECT_ARGS=(--packages-up-to "${TARGET_PACKAGE}")
+  echo "[build] target package: ${TARGET_PACKAGE}"
+fi
 echo "[build] mode: Release; packages: sequential; jobs per package: ${BUILD_JOBS}"
 cd "${WORKSPACE_ROOT}"
 # MAKEFLAGS prevents colcon from adding its own CPU-count-based -j option.
 if ! MAKEFLAGS="-j${BUILD_JOBS}" CMAKE_BUILD_PARALLEL_LEVEL="${BUILD_JOBS}" colcon build \
-    --packages-up-to "${TARGET_PACKAGE}" \
+    "${COLCON_SELECT_ARGS[@]}" \
     --symlink-install \
     --executor sequential \
     --cmake-force-configure \
@@ -432,4 +548,8 @@ EOF
   exit 1
 fi
 
-echo "[done] built packages up to ${TARGET_PACKAGE}"
+if [[ ${#SELECT_PACKAGES[@]} -gt 0 ]]; then
+  echo "[done] built selected packages: ${SELECT_PACKAGES[*]}"
+else
+  echo "[done] built packages up to ${TARGET_PACKAGE}"
+fi

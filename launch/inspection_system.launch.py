@@ -481,6 +481,11 @@ def generate_launch_description(*, include_cooperation=True):
             description="Timeout in seconds for stand/lie trigger calls.",
         ),
         DeclareLaunchArgument(
+            "device_config_file",
+            default_value="",
+            description="Shared gimbal, thermal and smoke device connection parameter file.",
+        ),
+        DeclareLaunchArgument(
             "gimbal_params_file",
             default_value="",
             description="Gimbal stub parameter file.",
@@ -579,6 +584,26 @@ def launch_setup(context, *, include_cooperation=True):
         ),
         "algorithm_media_upload_timeout_seconds": ParameterValue(
             config_value(config, "task_hub", "algorithm_media_upload_timeout_seconds", 30.0),
+            value_type=float,
+        ),
+        "algorithm_recheck_enabled": ParameterValue(
+            config_value(config, "task_hub", "algorithm_recheck_enabled", True),
+            value_type=bool,
+        ),
+        "algorithm_recheck_upload_timeout_seconds": ParameterValue(
+            config_value(config, "task_hub", "algorithm_recheck_upload_timeout_seconds", 10.0),
+            value_type=float,
+        ),
+        "algorithm_recheck_result_timeout_seconds": ParameterValue(
+            config_value(config, "task_hub", "algorithm_recheck_result_timeout_seconds", 30.0),
+            value_type=float,
+        ),
+        "algorithm_recheck_initial_delay_seconds": ParameterValue(
+            config_value(config, "task_hub", "algorithm_recheck_initial_delay_seconds", 5.0),
+            value_type=float,
+        ),
+        "algorithm_recheck_max_delay_seconds": ParameterValue(
+            config_value(config, "task_hub", "algorithm_recheck_max_delay_seconds", 30.0),
             value_type=float,
         ),
         "acoustic_start_service_name": str(config_value(
@@ -1140,7 +1165,14 @@ def launch_setup(context, *, include_cooperation=True):
     )
 
     sensor_gimbal_params_file = ""
+    device_config_file = ""
     if as_bool(enable_sensor_gimbal):
+        device_config_file = override_or_config(
+            context, "device_config_file", config, "sensor_gimbal", "device_config_file", ""
+        )
+        if device_config_file:
+            device_config_file = file_path(
+                device_config_file, "sensor_gimbal", "config", "device_config_file")
         sensor_gimbal_params_file = file_path(
             override_or_config(
                 context,
@@ -1165,6 +1197,7 @@ def launch_setup(context, *, include_cooperation=True):
             "sensor_gimbal.launch.py",
             None,
             {
+                **({"device_config_file": device_config_file} if device_config_file else {}),
                 "gimbal_params_file": sensor_gimbal_params_file,
                 "enable_gimbal": as_bool_text(override_or_config_bool(
                     context, "sensor_gimbal_enable_gimbal", config,

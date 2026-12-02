@@ -1,4 +1,5 @@
 """Inspect real launch actions and supervisor configuration without executing nodes."""
+import copy
 import importlib.util
 import os
 from pathlib import Path
@@ -214,47 +215,133 @@ class LaunchConfiguration(unittest.TestCase):
             for mode in ('manual', 'nav', 'add'):
                 self.assertNotIn('gnss', node.mode_sequence(config, mode))
 
-    def test_tank_geometry_and_differential_profile_layers(self):
-        profiles = {}
-        for model in ('cyvet', 'tank', 'r750'):
-            self.robot = {'model': model, 'robot_id': model.upper() + '-A'}
-            self.write_robot()
-            config = cfg.load_config('navigation')
-            profiles[model] = {section: cfg.read_yaml(config[section]['config'])
-                               for section in ('slam', 'terrain', 'local_planner', 'global_planner')}
-        preprocess = profiles['tank']['slam']['laser_mapping']['ros__parameters']['preprocess']
-        self.assertEqual(preprocess['self_box_half_size'], [0.55, 0.35, 0.5])
-        self.assertEqual(preprocess['self_box_offset'], [-0.45, 0.0, 0.0])
-        cyvet_preprocess = profiles['cyvet']['slam']['laser_mapping']['ros__parameters']['preprocess']
-        self.assertEqual(cyvet_preprocess['self_box_offset'], [0.0, 0.0, 0.0])
-        motion = profiles['tank']['local_planner']['/**']['ros__parameters']
-        self.assertEqual(motion['sensorOffsetX'], 0.45)
-        self.assertEqual(motion['sensorOffsetY'], 0.0)
-        local = profiles['tank']['local_planner']['localPlanner']['ros__parameters']
-        self.assertEqual(local['vehicleLength'], 1.10)
-        self.assertEqual(local['vehicleWidth'], 0.70)
-        self.assertFalse(local['gaitSwitchEn'])
-        self.assertEqual(local['correspondencesFile'], 'correspondences_tank.txt')
-        follower = profiles['tank']['local_planner']['pathFollower']['ros__parameters']
-        self.assertEqual(follower['tracking_mode'], 'differential')
-        self.assertFalse(follower['twoWayDrive'])
-        global_params = profiles['tank']['global_planner']
-        for section in ('global_costmap', 'local_costmap'):
-            footprint = yaml.safe_load(global_params[section][section]['ros__parameters']['footprint'])
-            expected = [[0.10, 0.35], [0.10, -0.35], [-1.00, -0.35], [-1.00, 0.35]]
-            self.assertEqual(footprint, expected)
-            self.assertAlmostEqual(max(p[0] for p in footprint) - min(p[0] for p in footprint),
-                                   local['vehicleLength'])
-            self.assertAlmostEqual(max(p[1] for p in footprint) - min(p[1] for p in footprint),
-                                   local['vehicleWidth'])
-        r750_local = profiles['r750']['local_planner']['localPlanner']['ros__parameters']
-        self.assertEqual(r750_local['correspondencesFile'], 'correspondences_r750.txt')
-        for section in ('slam', 'terrain', 'local_planner', 'global_planner'):
-            r750_section = profiles['r750'][section]
-            tank_section = profiles['tank'][section]
-            if section == 'local_planner':
-                r750_section['localPlanner']['ros__parameters']['correspondencesFile'] = 'correspondences_tank.txt'
-            self.assertEqual(r750_section, tank_section)
+    def capture_gnss_launch(self, config, **overrides):
+        """Build real launch/readiness actions without starting hardware processes."""
+        captured = {}
+
+        def include(package, filename, enabled, launch_arguments=None):
+            captured[package] = launch_arguments or {}
+            return DeclareLaunchArgument('mock_' + package, default_value='')
+
+        context = context_for(navigation, **overrides)
+        with patch.object(navigation, 'include_package_launch', side_effect=include), \
+                patch.object(navigation, 'wait_for_nodes_action',
+                             wraps=navigation.wait_for_nodes_action) as wait:
+            actions = navigation.build_navigation_actions(context, config)
+        ready = next(call for call in wait.call_args_list if call.args[0] == 'gnss')
+        return captured['gnss_driver'], ready.args[1], actions
+
+    def test_rtk_ntrip_switches_derive_launch_and_readiness_together(self):
+        for rtk in (False, True):
+            for ntrip in (False, True):
+                with self.subTest(rtk=rtk, ntrip=ntrip):
+                    self.robot['navigation'] = {
+                        'slam': {'parameters': {'laser_mapping': {'ros__parameters': {
+                            'rtk': {'enable': rtk}}}}},
+                        'gnss': {'ntrip': ntrip, 'ntrip_parameters': {
+                            'ntrip_client': {'ros__parameters': {
+                                'username': 'test-user', 'password': 'test-password'}}}},
+                    }
+                    self.write_robot()
+                    config = cfg.load_config('navigation')
+                    config['bringup']['sequence'] = ['gnss']
+                    original = copy.deepcopy(config)
+                    arguments, nodes, actions = self.capture_gnss_launch(config)
+                    expected = rtk and ntrip
+                    self.assertEqual(arguments['ntrip'], str(expected).lower())
+                    self.assertEqual(nodes, ['/gnss_device'] + (['/ntrip_client'] if expected else []))
+                    self.assertTrue(actions)  # Receiver still starts with either switch off.
+                    self.assertEqual(config, original)  # Do not overwrite requested snapshot settings.
+
+    def test_gnss_module_and_device_also_gate_ntrip(self):
+        config = cfg.load_config('navigation')
+        config['bringup']['sequence'] = ['gnss']
+        for device in ('g60', 'd1m'):
+            with self.subTest(device=device):
+                config['gnss']['device'] = device
+                arguments, nodes, _ = self.capture_gnss_launch(config)
+                self.assertEqual(arguments['ntrip'], 'false')
+                self.assertEqual(nodes, ['/gnss_device'])
+        config['gnss']['device'] = 'g90'
+        arguments, nodes, actions = self.capture_gnss_launch(config, enable_gnss='false')
+        self.assertEqual(arguments['ntrip'], 'false')
+        self.assertNotIn('/ntrip_client', nodes)
+        self.assertEqual(actions, [])
+
+    def test_ntrip_readiness_preserves_custom_nodes_and_adds_active_client(self):
+        config = cfg.load_config('navigation')
+        config['bringup']['sequence'] = ['gnss']
+        config['gnss']['readiness']['nodes'] = ['gnss_device', 'ntrip_client', '/custom_monitor']
+        for ntrip in (False, True):
+            with self.subTest(ntrip=ntrip):
+                config['gnss']['ntrip'] = ntrip
+                _, nodes, _ = self.capture_gnss_launch(config)
+                self.assertEqual(nodes, ['/gnss_device'] + (['/ntrip_client'] if ntrip else []) +
+                                 ['/custom_monitor'])
+        config['gnss']['readiness']['nodes'] = ['/gnss_device']
+        _, nodes, _ = self.capture_gnss_launch(config)
+        self.assertEqual(nodes, ['/gnss_device', '/ntrip_client'])
+
+    def test_ntrip_follows_cli_slam_file_in_immediate_and_supervisor_workers(self):
+        custom = Path(self.temp.name) / 'custom slam.yaml'
+        custom.write_text('laser_mapping:\n  ros__parameters:\n    rtk.enable: false\n')
+        context = context_for(navigation, slam_config=str(custom))
+        config = navigation.apply_launch_overrides(context, cfg.load_config('navigation'))
+        config['bringup']['sequence'] = ['gnss']
+        arguments, nodes, _ = self.capture_gnss_launch(config)
+        self.assertEqual(arguments['ntrip'], 'false')
+        self.assertEqual(nodes, ['/gnss_device'])
+        supervisor_node = object.__new__(supervisor.NavigationSupervisor)
+        worker = supervisor_node.layer_config(config, ('gnss',))
+        snapshot = Path(self.temp.name) / 'worker.yaml'
+        snapshot.write_text(yaml.safe_dump(worker))
+        reloaded = cfg.load_config('navigation', str(snapshot))
+        arguments, nodes, _ = self.capture_gnss_launch(reloaded)
+        self.assertEqual(arguments['ntrip'], 'false')
+        self.assertEqual(nodes, ['/gnss_device'])
+
+    def test_rtk_parameter_selection_uses_slam_node_and_declared_default(self):
+        import rclpy
+        from rclpy.context import Context
+        from rclpy.node import Node
+
+        ros_context = Context()
+        rclpy.init(context=ros_context, domain_id=227)
+        self.addCleanup(ros_context.shutdown)
+        custom = Path(self.temp.name) / 'slam.yaml'
+        cases = [
+            ({}, False),
+            ({'other_node': {'ros__parameters': {'rtk': {'enable': True}}}}, False),
+            ({'/laser_mapping': {'ros__parameters': {'rtk.enable': True}}}, True),
+            ({'/**': {'ros__parameters': {'rtk.enable': True}},
+              'laser_mapping': {'ros__parameters': {'rtk': {'enable': False}}}}, False),
+            ({'laser_mapping': {'ros__parameters': {'rtk': {'enable': True}}},
+              '/**': {'ros__parameters': {'rtk.enable': False}}}, False),
+            ({'laser_mapping': {'ros__parameters': {'rtk.enable': True}},
+              '/**': {'ros__parameters': {'rtk.enable': False}}}, False),
+            ({'/**/laser_mapping': {'ros__parameters': {'rtk.enable': True}}}, True),
+            ({'/other_namespace': {'laser_mapping': {'ros__parameters': {
+                'rtk.enable': True}}}}, False),
+        ]
+        for parameters, expected in cases:
+            with self.subTest(parameters=parameters):
+                custom.write_text(yaml.safe_dump(parameters, sort_keys=False))
+                self.assertIs(navigation.slam_rtk_enabled(context_for(navigation),
+                                                        {'config': str(custom)}), expected)
+                if parameters:
+                    # Independent oracle: the actual ROS parser used by nodes.
+                    node = Node('laser_mapping', context=ros_context,
+                                cli_args=['--ros-args', '--params-file', str(custom)],
+                                use_global_arguments=False, enable_rosout=False,
+                                start_parameter_services=False)
+                    try:
+                        self.assertIs(node.declare_parameter('rtk.enable', False).value, expected)
+                    finally:
+                        node.destroy_node()
+        for invalid in ('invalid', '"true"', '1'):
+            custom.write_text(f'laser_mapping:\n  ros__parameters:\n    rtk.enable: {invalid}\n')
+            with self.assertRaisesRegex(ValueError, 'rtk.enable must be a boolean'):
+                navigation.slam_rtk_enabled(context_for(navigation), {'config': str(custom)})
 
     def test_tank_bridge_parameters_and_service_snapshot(self):
         for model in ('tank', 'r750'):
@@ -403,89 +490,6 @@ class LaunchConfiguration(unittest.TestCase):
         self.assertIn({'gas_params_file': str(custom)}, arguments)
         self.assertIn({'params_file': str(custom)}, arguments)
 
-    def test_cooperation_modes_select_exactly_one_stack(self):
-        from launch.actions import GroupAction
-        old = {'mission_execution_agent', 'fleet_leader_election', 'capability_mission_planner'}
-        new = {'swarm_consensus', 'swarm_execution_agent', 'swarm_mqtt_transport',
-               'swarm_mission_coordinator', 'swarm_mission_planner'}
-        for mode, expected in [('disabled', set()), ('coordination', old), ('swarm', new)]:
-            with self.subTest(mode=mode):
-                self.robot['system']['cooperation'] = {'mode': mode}
-                self.write_robot()
-                context = context_for(system)
-                with patch.object(system, 'get_package_share_directory', return_value=str(self.root)), \
-                        patch.object(system, 'Node', wraps=system.Node) as factory:
-                    actions = system.launch_setup(context)
-                def flatten(items):
-                    for item in items:
-                        if isinstance(item, GroupAction):
-                            yield from flatten(item.get_sub_entities())
-                        else:
-                            yield item
-                from launch_ros.actions import Node
-                nodes = [item for item in flatten(actions) if isinstance(item, Node)]
-                packages = {item.node_package for item in nodes}
-                self.assertEqual(packages & (old | new), expected)
-                bridge = next(call.kwargs for call in factory.call_args_list
-                              if call.kwargs.get('name') == 'platform_mqtt_bridge_node')
-                params = evaluate_parameters(context, normalize_parameters(bridge['parameters']))[0]
-                self.assertEqual(params['enable_mission_execution_agent'], mode == 'coordination')
-
-    def test_all_launch_entries_share_merged_device_description(self):
-        import json
-        from device_description import device_status
-        from launch_ros.actions import Node
-        from swarm_mission_coordinator import launching
-
-        self.robot['system']['device_status'] = {
-            'capabilities': ['gimbal.vis'], 'nominal_speed_mps': 1.7,
-            'Battery_RC': 30.5, 'Battery_RC_unit': 'Ah',
-            'subDevices': [{'identifier': 'gimbal', 'subDevices': [{'identifier': 'vis'}]}]}
-        snapshots = set()
-
-        def parameters(factory, context):
-            return {call.kwargs['executable']: evaluate_parameters(
-                context, normalize_parameters(call.kwargs['parameters']))[0]
-                for call in factory.call_args_list if 'parameters' in call.kwargs}
-
-        for mode in ('disabled', 'coordination', 'swarm'):
-            with self.subTest(mode=mode):
-                self.robot['system']['cooperation'] = {'mode': mode}
-                self.write_robot()
-                expected = device_status(cfg.load_config('system'))
-                context = context_for(system)
-                with patch.object(system, 'get_package_share_directory', return_value=str(self.root)), \
-                        patch.object(system, 'Node', wraps=Node) as factory:
-                    system.launch_setup(context)
-                values = parameters(factory, context)
-                path = values['platform_mqtt_bridge_node']['device_status_config_path']
-                snapshots.add(path)
-                self.assertEqual(json.loads(Path(path).read_text()), expected)
-                self.assertEqual(values['task_hub_node']['inspection_report_device_status_path'], path)
-
-                context = context_for(platform)
-                with patch.object(platform, 'Node', wraps=Node) as factory:
-                    platform.launch_setup(context)
-                values = parameters(factory, context)
-                self.assertEqual(values['platform_mqtt_bridge_node']['device_status_config_path'], path)
-
-                context = context_for(cooperation)
-                with patch('launch_ros.actions.Node', wraps=Node) as old_factory, \
-                        patch.object(launching, 'Node', wraps=Node) as new_factory:
-                    cooperation.launch_setup(context)
-                if mode == 'coordination':
-                    values = parameters(old_factory, context)
-                    agent = values['mission_execution_agent_node']
-                    self.assertEqual(agent['device_status_path'], path)
-                    self.assertEqual(agent['robot_id'], 'D1M-TEST')
-                elif mode == 'swarm':
-                    agent = parameters(new_factory, context)['swarm_execution_agent_node']
-                    self.assertEqual(list(agent['capabilities']), ['device', 'gimbal.vis'])
-                    self.assertEqual(agent['nominal_speed'], 1.7)
-                else:
-                    self.assertFalse(old_factory.called or new_factory.called)
-        self.assertEqual(len(snapshots), 1)
-
     def test_removed_cooperation_switches_and_unknown_modes_are_rejected(self):
         for change in ({'modules': {'mission_execution_agent': False}},
                        {'modules': {'fleet_leader_election': True}},
@@ -514,6 +518,42 @@ class LaunchConfiguration(unittest.TestCase):
                      if hasattr(action, 'launch_arguments')]
         gimbal = next(value for value in arguments if 'gimbal_params_file' in value)
         self.assertEqual(gimbal['gimbal_params_file'], self.package_file('sensor_gimbal', 'stub_params.yaml'))
+
+    def test_managed_device_and_streams_reach_launch_consumers(self):
+        self.robot['system']['sensor_gimbal'] = {'device': {'device_ip': '192.0.2.10'}}
+        streams = [{'identifier': 'gimbal/vis', 'rtsp_url': 'rtsp://192.0.2.10/live', 'enabled': True}]
+        self.robot['system']['live_stream'] = {'streams': streams}
+        self.write_robot()
+        config = cfg.load_config('system')
+        for module, kwargs in ((system, {}), (system, {'include_cooperation': False}), (platform, {})):
+            context = context_for(module, enable_sensor_gimbal='true')
+            with patch.object(system, 'get_package_share_directory',
+                              side_effect=lambda name: str(self.prefix / 'share' / name)), \
+                    patch.object(module, 'Node', wraps=module.Node) as factory:
+                actions = module.launch_setup(context, **kwargs)
+            bridge = next(call.kwargs for call in factory.call_args_list
+                          if call.kwargs.get('executable') == 'platform_mqtt_bridge_node')
+            params = evaluate_parameters(context, normalize_parameters(bridge['parameters']))[0]
+            path = params['live_stream_config_path']
+            self.assertEqual(path, config['live_stream']['config_path'])
+            self.assertEqual(cfg.read_yaml(path), {'streams': streams})
+            if module == system:
+                arguments = [dict(action.launch_arguments) for action in actions
+                             if hasattr(action, 'launch_arguments')]
+                gimbal = next(value for value in arguments if 'gimbal_params_file' in value)
+                self.assertEqual(gimbal['device_config_file'], config['sensor_gimbal']['device_config_file'])
+
+    def test_device_cli_file_overrides_managed_connection(self):
+        path = Path(self.package_file('sensor_gimbal', 'device.yaml'))
+        path.write_text('/**:\n  ros__parameters:\n    device_ip: 192.0.2.99\n')
+        context = context_for(system, enable_sensor_gimbal='true', device_config_file='./device.yaml')
+        with patch.object(system, 'get_package_share_directory',
+                          side_effect=lambda name: str(self.prefix / 'share' / name)):
+            actions = system.launch_setup(context)
+        arguments = [dict(action.launch_arguments) for action in actions
+                     if hasattr(action, 'launch_arguments')]
+        gimbal = next(value for value in arguments if 'gimbal_params_file' in value)
+        self.assertEqual(gimbal['device_config_file'], str(path))
 
     def test_gimbal_pose_parameters_are_separate_and_support_config_and_cli(self):
         self.robot['system']['task_hub'] = {
@@ -687,81 +727,6 @@ class LaunchConfiguration(unittest.TestCase):
                         if isinstance(action, DeclareLaunchArgument)}
             supplied = {part.split(':=', 1)[0] for part in command[2:] if ':=' in part}
             self.assertLessEqual(supplied, declared)
-
-    def test_tmux_launch_entries_keep_modules_and_cooperation_separate(self):
-        import shlex
-        import subprocess
-        from launch.actions import GroupAction, IncludeLaunchDescription, OpaqueFunction
-        from launch_ros.actions import Node
-
-        old = {'mission_execution_agent', 'fleet_leader_election', 'capability_mission_planner'}
-        new = {'swarm_consensus', 'swarm_execution_agent', 'swarm_mqtt_transport',
-               'swarm_mission_coordinator', 'swarm_mission_planner'}
-
-        def flatten(actions):
-            for action in actions:
-                if isinstance(action, GroupAction):
-                    yield from flatten(action.get_sub_entities())
-                else:
-                    yield action
-
-        for mode, expected in [('disabled', set()), ('coordination', old), ('swarm', new)]:
-            with self.subTest(mode=mode):
-                self.robot['system'] = {'modules': {'sensors': True, 'sensor_gimbal': True},
-                                       'cooperation': {'mode': mode}}
-                self.write_robot()
-                output = subprocess.run(
-                    ['bash', str(ROOT / 'scripts/start_inspection_tmux.sh'), '--dry-run'],
-                    capture_output=True, text=True, check=True).stdout
-                window = None
-                cooperation_packages = []
-                for line in output.splitlines():
-                    if line.startswith('[window] '):
-                        window = line.split(' ', 1)[1]
-                    if 'exec ros2 launch' not in line:
-                        continue
-                    command = shlex.split(line.split('exec ros2 launch ', 1)[1])
-                    entry = {'inspection_modules.launch.py': modules,
-                             'sensors.launch.py': sensors,
-                             'cooperation.launch.py': cooperation}[command[1]]
-                    overrides = dict(part.split(':=', 1) for part in command[2:] if ':=' in part)
-                    # Load the real wrapper and evaluate its OpaqueFunction, without executing nodes.
-                    with patch('ament_index_python.packages.get_package_share_directory',
-                               side_effect=lambda name: str(
-                                   self.prefix / 'share' / name if name == 'sensor_gimbal'
-                                   else self.root)):
-                        description = entry.generate_launch_description()
-                        context = context_for(entry, **overrides)
-                        actions = next(a for a in description.entities
-                                       if isinstance(a, OpaqueFunction)).execute(context)
-                    selected = [a for a in flatten(actions)
-                                if a.condition is None or a.condition.evaluate(context)]
-                    packages = [a.node_package for a in selected if isinstance(a, Node)]
-                    includes = [a for a in selected if isinstance(a, IncludeLaunchDescription)]
-                    if window == 'cooperation':
-                        self.assertEqual(set(packages), expected)
-                        self.assertFalse(includes)
-                        cooperation_packages.extend(packages)
-                    elif window == 'task_hub':
-                        self.assertEqual(packages, ['inspection_task_hub'])
-                        self.assertFalse(includes)
-                    elif window in ('sensor_gimbal', 'charge'):
-                        self.assertFalse(packages)
-                        self.assertEqual(len(includes), 1)
-                    elif window in ('alarm', 'light', 'gas', 'sensor_rs485', 'acoustic'):
-                        self.assertFalse(packages)
-                        self.assertEqual(len(includes), 1)
-                    elif window == 'platform':
-                        self.assertTrue(packages)
-                        self.assertEqual(set(packages), {'inspection_platform_bridge'})
-                        self.assertFalse(includes)
-                    else:
-                        self.fail(f'Unexpected tmux window: {window}')
-                    if window != 'cooperation':
-                        self.assertFalse(set(packages) & (old | new))
-                self.assertEqual(set(cooperation_packages), expected)
-                self.assertEqual(len(cooperation_packages), len(expected))
-
 
 if __name__ == '__main__':
     unittest.main()

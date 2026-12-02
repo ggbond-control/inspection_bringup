@@ -20,9 +20,9 @@ Cyvet currently inherits the Mid360 defaults. Bringup merges these layers into
 one snapshot passed to the existing SLAM launch.
 Multi-map navigation uses `config/navigation/param_default_multi_map_nav.yaml`
 with `config/models/<model>/navigation/param_<model>_multi_map_nav.yaml`.
-X30/Cyvet retain the original `new_local` settings; D1M retains `straight_local`,
-including its own planner plugin and `straightening` parameters. The merged
-snapshot is selected by `global_planner.config` and passed to the child launch as `params_path`.
+All models inherit D1M's `SmacStraightPlanner` and `straightening` parameters.
+Model files supply costmap and arrival settings. The merged snapshot is selected
+by `global_planner.config` and passed to the child launch as `params_path`.
 Local planning uses `config/navigation/param_default_local_planner.yaml` plus
 `param_<model>_local_planner.yaml` in each model directory. The complete `flat`,
 `offroad`, and `initialModel` settings live only in model files. Shared defaults
@@ -65,7 +65,20 @@ command still works:
 ros2 launch gnss_driver driver.launch.py device:=g90 ntrip:=true
 ```
 
-GNSS readiness checks only `/gnss_device` and `/ntrip_client` node discovery.
+Local NTRIP starts only when the GNSS module is enabled, `device: g90`,
+`gnss.ntrip: true` and the effective SLAM parameter `rtk.enable: true`.
+The SLAM parameter is read from the final parameter file, including model/robot
+layers and `slam_config` overrides; an omitted `rtk.enable` defaults to false.
+Saved credentials alone never start the client. Setting `rtk.enable: false`
+disables SLAM RTK and local NTRIP login, while the receiver still follows the
+existing GNSS module startup configuration. Setting only `gnss.ntrip: false`
+keeps receiver data available to SLAM without local account login.
+This linkage applies to inspection_bringup; standalone gnss_driver commands
+retain their existing behavior. Restart the affected bringup service after edits.
+
+GNSS readiness checks `/gnss_device` and automatically includes `/ntrip_client`
+only when the local client starts. No manual `readiness.nodes` change is needed;
+additional custom node checks are retained.
 Missing satellite fixes, disconnected serial ports or unavailable CORS networks
 do not block navigation while the nodes reconnect. It does not wait for RTK fixed
 status. Faster_lio consumes `/rtk_pvh_g90` and handles observation quality.
@@ -460,6 +473,18 @@ defaults, model parameters and `robot.yaml`. It is not cached, written back to
 configuration files, compared with previous requests or used to trigger a restart.
 If SLAM remains running or is not started, the initial pose is not applied.
 Omitting it uses the existing configuration layers.
+
+For every request whose target mode enables SLAM, the supervisor automatically
+checks `/localization_health`; callers do not need a health-check parameter.
+Modes without SLAM (such as manual bridge-only control) skip this check.
+For a running stack, the supervisor reuses fresh
+`LIDAR_OK` or `RTK_DEGRADED` localization. Continuous reports of positioning
+loss for two seconds trigger one full restart for that request. If health is
+missing, stale, or temporarily unavailable, the supervisor waits up to three
+seconds and returns a failure if it cannot confirm usable localization or
+sustained loss. After starting SLAM for the request, the supervisor waits up to
+three seconds for a fresh `LIDAR_OK` report from the new instance before accepting
+the task.
 
 To force a complete navigation stack restart, add a boolean service parameter:
 

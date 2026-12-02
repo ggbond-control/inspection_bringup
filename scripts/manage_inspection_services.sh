@@ -174,6 +174,13 @@ service_for_target() {
 run_service_action() {
   local action="$1"
   local service="$2"
+  if [[ "${action}" == "restart" && "${service}" == "${SYSTEM_SERVICE}" ]]; then
+    run_service_action stop "${service}" || return $?
+    echo "[service] waiting 3s before starting ${service} ..."
+    sleep 3
+    run_service_action start "${service}"
+    return $?
+  fi
   local started="${SECONDS}"
   local result=0
   echo "[service] ${action} ${service} ..."
@@ -317,7 +324,7 @@ source {quoted_path}
     return "\n".join(setup_lines)
 
 
-def wrapper_content(kind, launch_file, args, paths=None, prelude=""):
+def wrapper_content(kind, launch_file, args, paths=None, prelude="", before_launch=""):
     environment_lines = []
     for key, value in environment.items():
         if not key:
@@ -342,6 +349,7 @@ export ROS_LOG_DIR={shlex.quote(ros_log_dir)}
 export RCUTILS_CONSOLE_OUTPUT_FORMAT='[{{time}}] [{{severity}}] [{{name}}]: {{message}}'
 export RCUTILS_COLORIZED_OUTPUT=0
 export RCUTILS_LOGGING_BUFFERED_STREAM=0
+{before_launch}
 
 cd {shlex.quote(workspace_root)}
 exec ros2 launch inspection_bringup {shlex.quote(launch_file)} {args}
@@ -491,7 +499,10 @@ write_executable(
     os.path.join(output_dir, "wrappers", "run_inspection_cooperation.sh"),
     wrapper_content("cooperation", "cooperation.launch.py", cooperation_args,
                     paths=cooperation_paths,
-                    prelude="unset AMENT_PREFIX_PATH COLCON_PREFIX_PATH CMAKE_PREFIX_PATH PYTHONPATH LD_LIBRARY_PATH\nexport INSPECTION_CONFIG_DIR=" + shlex.quote(str(environment.get("INSPECTION_CONFIG_DIR", os.environ["INSPECTION_CONFIG_DIR"]))) + "\npython3 " + shlex.quote(check_script) + " " + check_args),
+                    prelude="unset AMENT_PREFIX_PATH COLCON_PREFIX_PATH CMAKE_PREFIX_PATH PYTHONPATH LD_LIBRARY_PATH\nexport INSPECTION_CONFIG_DIR=" + shlex.quote(str(environment.get("INSPECTION_CONFIG_DIR", os.environ["INSPECTION_CONFIG_DIR"]))) + "\npython3 " + shlex.quote(check_script) + " " + check_args,
+                    before_launch="SWARM_LOG_DIR=$(python3 " + shlex.quote(check_script) + " " + check_args
+                    + " --swarm-log-dir)\nif [[ -n \"$SWARM_LOG_DIR\" ]]; then\n"
+                    + "  mkdir -p \"$SWARM_LOG_DIR\"\n  export ROS_LOG_DIR=\"$SWARM_LOG_DIR\"\nfi"),
 )
 
 write_executable(
@@ -512,8 +523,15 @@ write_executable(
         "inspection_system",
         "inspection_modules.launch.py",
         launch_args_text(inspection_system.get("launch_args", {})),
+        before_launch='if [[ "${1:-}" == "--wait-ready" ]]; then\n  exec python3 '
+        + shlex.quote(os.path.join(install_dir, "wait_for_system_ready.py"))
+        + ' --config ' + shlex.quote(str(inspection_system.get("launch_args", {}).get("system_config_path", "")))
+        + ' --task-hub-enabled ' + shlex.quote(str(inspection_system.get("launch_args", {}).get("enable_task_hub", "")))
+        + '\nfi',
     ),
 )
+write_executable(os.path.join(output_dir, "wrappers", "wait_for_system_ready.py"),
+                 open(os.path.join(template_dir, "..", "scripts", "wait_for_system_ready.py"), encoding="utf-8").read())
 
 replacements = {
     "@USER@": user,
@@ -603,6 +621,7 @@ install_services() {
         ;;
       system)
         sudo_run install -m 0755 "${tmp_dir}/wrappers/run_inspection_system.sh" "${INSTALL_DIR}/run_inspection_system.sh"
+        sudo_run install -m 0755 "${tmp_dir}/wrappers/wait_for_system_ready.py" "${INSTALL_DIR}/wait_for_system_ready.py"
         sudo_run install -m 0644 "${tmp_dir}/systemd/${SYSTEM_SERVICE}" "${SYSTEMD_DIR}/${SYSTEM_SERVICE}"
         ;;
     esac
@@ -639,7 +658,7 @@ uninstall_services() {
         ;;
       system)
         sudo_run systemctl disable --now "${SYSTEM_SERVICE}" >/dev/null 2>&1 || true
-        sudo_run rm -f "${SYSTEMD_DIR}/${SYSTEM_SERVICE}" "${INSTALL_DIR}/run_inspection_system.sh"
+        sudo_run rm -f "${SYSTEMD_DIR}/${SYSTEM_SERVICE}" "${INSTALL_DIR}/run_inspection_system.sh" "${INSTALL_DIR}/wait_for_system_ready.py"
         ;;
     esac
   done

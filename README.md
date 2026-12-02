@@ -83,19 +83,33 @@ an explicitly manifest-pinned tag are kept unchanged. To update without building
 src/inspection_bringup/scripts/build_inspection.sh --update-only
 ```
 
-Both `build_inspection.sh` and `build_navigation.sh` also support explicit checkout:
-`--checkout` always exits after branch operations, without building. Add an update
-option for fast-forward synchronization; run a separate command to build afterward.
+`--update-only --repo NAME_OR_PATH` pulls the current branch of each selected
+repository using its Git configuration. Missing selected repositories are
+cloned first unless you pass `--build-only`.
+
+```bash
+src/inspection_bringup/scripts/build_inspection.sh --update-only --repo alarm_manager
+```
+
+`build_inspection.sh`, `build_navigation.sh`, and `build_cooperation.sh` support
+`--checkout BRANCH` and exit after branch operations. Add an update option for
+fast-forward synchronization. Run a separate command to build afterward.
 
 ```bash
 # Switch to existing remote dev branches and exit (no merge into existing branches).
 src/inspection_bringup/scripts/build_inspection.sh --checkout dev
+
+# Switch repositories that publish a project-specific branch.
+src/inspection_bringup/scripts/build_inspection.sh --checkout dev-global-replan
 
 # Switch to each repository's main branch, fast-forward, then exit.
 src/inspection_bringup/scripts/build_navigation.sh --checkout main --update-current-branch
 
 # Switch and fast-forward only; do not build.
 src/inspection_bringup/scripts/build_inspection.sh --checkout dev --update-only
+
+# Switch and fast-forward only alarm_manager.
+src/inspection_bringup/scripts/build_inspection.sh --checkout dev --repo alarm_manager --update-only
 
 # Select a remote explicitly; existing repositories must have this remote configured.
 src/inspection_bringup/scripts/build_navigation.sh --checkout main --remote gitlab --update-only
@@ -107,10 +121,14 @@ src/inspection_bringup/scripts/build_navigation.sh
 Checkout rules (only repositories in the selected `.repos` file are managed;
 `inspection_bringup` itself is not implicitly switched):
 
-- Repositories are processed independently in manifest order, with no batch
-  preflight. `dev` switches repositories that have a real remote `dev` branch;
-  repositories without it keep their current checkout and print a skip reason.
-  No branch is pushed or invented by the helper, and no extra option is needed.
+- Use `--repo NAME_OR_PATH` with `--checkout`, `--prune-branches`, or `--update-only` in any builder.
+  Use the exact manifest path (for example, `algor_ws/src/faster-slam`) or its
+  unique final directory name. Repeat `--repo` to select multiple repositories.
+  Unknown or ambiguous names fail before any repository changes. Follow-up
+  updates and branch status checks use the same selection.
+- Repositories are processed independently in manifest order. Git validates the
+  requested branch name. For names other than `main`, repositories that publish
+  the branch switch to it. The others report a skip and keep their current checkout.
 - `main` is a mode, not necessarily a literal branch name. An entry's
   `main_branch` wins; otherwise an existing manifest `version` of `main`, `jazzy`
   or `master` is preferred. Without a usable preference, exactly one of those
@@ -133,9 +151,12 @@ Checkout rules (only repositories in the selected `.repos` file are managed;
 - Shallow/single-branch clones fetch the target explicitly and extend their fetch
   mapping when needed, so later ordinary `git pull` also works on the target.
 - Missing repositories are cloned when their turn is reached, directly at the
-  resolved branch or pinned tag. If remote `dev` is absent, cloning uses the
-  manifest version or remote default branch and dev checkout is skipped.
-  They use the manifest URL and name that remote according to `--remote`.
+  resolved branch or pinned tag. With `--repo`, a missing target branch skips
+  cloning. Without `--repo`, a missing target other than `main` falls back to
+  cloning the manifest version or remote default branch.
+  Clones use the manifest URL and name the remote according to `--remote`.
+  For an existing repository missing `origin`, a checkout with `--repo` checks
+  the manifest URL and configures `origin` if the target branch exists there.
   Unfinished Git operations and branches occupied in other worktrees fail that
   repository; other repositories are still processed.
   Local edits (including staged changes and untracked files) are allowed when
@@ -147,13 +168,28 @@ Checkout rules (only repositories in the selected `.repos` file are managed;
   synchronization uses `merge --ff-only` against the fetched remote ref, regardless
   of `pull.rebase` settings. Divergence fails that repository; local ahead commits are
   preserved and reported. There is no reset, automatic stash or automatic rollback.
-  The final summary reports switched, skipped and failed counts. Missing dev
-  branches are normal skips. Network/authentication errors and Git conflicts are
-  failures, not skips: after all repositories are processed, any failure returns
-  a nonzero exit status. Completed repositories are listed; inspect failed repositories too
-  before retrying.
+  The final summary reports switched, skipped and failed counts.
+  Network/authentication errors and Git conflicts cause a nonzero exit status
+  after all repositories are processed.
 - `--checkout` conflicts with `--fetch-only` and `--build-only`, and navigation's
-  read-only `--plan`/`--check`. `--remote` requires `--checkout` (default: `origin`).
+  read-only `--plan`/`--check`. `--remote` selects the checkout or pruning remote
+  and defaults to `origin`.
+
+`--prune-branches` cleans up existing managed clones and exits before building.
+It removes stale remote-tracking refs and obsolete single-branch fetch mappings.
+A local branch tracking a deleted upstream is removed only if it is merged into
+the current HEAD and is free of worktree checkouts. Purely local branches are
+preserved. With `--checkout`, pruning follows the branch switch. With just an
+update option, pruning runs before `git pull`.
+
+```bash
+src/inspection_bringup/scripts/build_inspection.sh --prune-branches
+src/inspection_bringup/scripts/build_inspection.sh --prune-branches --repo alarm_manager
+src/inspection_bringup/scripts/build_inspection.sh --checkout main --prune-branches --repo alarm_manager
+```
+
+If `git pull` fails because the current upstream was deleted, the second command
+switches away from the stale branch and cleans up its fetch mapping.
 
 The `inspection_task_hub` branch rename from `jazzy_dev` to `dev` is a one-time
 repository migration, not part of a build. Rename the branch on each maintained
@@ -288,8 +324,8 @@ src/inspection_bringup/scripts/build_cooperation.sh -j4
 The cooperation builder fetches/builds all nine device packages by default.
 It reuses the existing repository helper and supports the same update options as
 `build_inspection.sh`, including
-`--fetch-only`, `--build-only`, `--check-updates`, `--update-only`, `--checkout`,
-`--repos-file` and `--rosdep`. Existing repositories are not updated automatically.
+`--fetch-only`, `--build-only`, `--check-updates`, `--update-only`, `--checkout`, `--prune-branches`,
+`--repo`, `--repos-file` and `--rosdep`. Existing repositories are not updated automatically.
 Use `--workspace-root` and `--task-workspace` for nonstandard locations. Build
 outputs are always under the destination workspace, never under `src`.
 The cooperation builder sources ROS and task_ws's `local_setup.bash`, without
@@ -326,23 +362,18 @@ src/inspection_bringup/scripts/manage_inspection_services.sh restart system
 
 The migration preserves `.git`, local edits, Agent history and persistent election
 term/votes. It refuses conflicting destinations, ambiguous runtime copies, merged
-install layouts and detected running services/nodes. Finish pending swarm report
-uploads before relocation, because their queued file paths belong to the old
-data root. Use `--config-root` or the
+install layouts and detected running services/nodes. Use `--config-root` or the
 explicit `--agent-data`, `--election-data`, `--swarm-data` source options for a
 nonstandard existing deployment; `--swarm-data` is the base before robot_id.
 
-Data remains in each ROS package's `runtime` directory, for example
+Coordination mode stores data in each ROS package's `runtime` directory, for example
 `cooperation_ws/src/mission_execution_agent/runtime` and
-`cooperation_ws/src/fleet_leader_election/runtime`. The four swarm nodes with
-persistent data also use their own package `runtime` directories; the protocol
-library and stateless planner need no empty runtime directory. Configuration keeps
-the original `data_root` names. Source-adjacent data moves with its repository;
+`cooperation_ws/src/fleet_leader_election/runtime`. Swarm mode uses the single
+`system.cooperation.swarm.data_root` directory, defaulting to
+`cooperation_ws/src/swarm_mission_coordinator/runtime`, and a sibling `reports`
+directory. Source-adjacent data moves with its repository.
 external/custom roots and the old `~/.ros/swarm/<robot_id>/<section>` data are
-relocated only when present. The migration updates device overrides when needed,
-archives stale task_ws build/install artifacts, and leaves historical file contents
-unchanged. `build_inspection.sh` and the original system/modules launch interfaces
-retain their original implementation; the new builder is independent. No active task is resumed by the migration.
+relocated only when present.
 
 Before moving anything, the tool saves repositories, config and runtime under
 `Workspace/cooperation-backups/<timestamp>/` (private directory). `operations.json`
@@ -460,6 +491,14 @@ running; `restart system` restarts cooperation too. A disabled mode is skipped b
 `ExecCondition` before checking or sourcing cooperation_ws. Invalid configuration
 or a missing enabled stack produces a startup failure without stopping system's
 other modules. Cooperation does not need independent boot enablement.
+
+The management script implements `restart system` as stop, a 3-second pause,
+then start. System startup waits up to 30 seconds for TaskHub's `/start_route`
+interface and a read-only `/get_status` response before reporting success;
+startup fails on timeout or process exit. This check is skipped when TaskHub is
+disabled. It confirms TaskHub readiness, not every optional module. Reinstall
+with `manage_inspection_services.sh install system` after updating these files
+to apply the wrapper, readiness helper and unit changes on the endpoint.
 
 Change coordination/swarm mode only with the fleet idle, then `restart system`,
 so Platform Bridge and cooperation use the same mode. Service wrappers share the

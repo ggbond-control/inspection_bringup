@@ -91,7 +91,7 @@ identifier 合并。移除传感器时应同时修改这两份描述。`modules`
 不会自动推测实际硬件能力，仍需按实际配置，避免将暂时关闭的模块误认为拆除了硬件。
 公共默认不声明云台或传感器；有挂载设备的型号／单机必须显式配置其能力和子设备。
 能力列表需要保留 `device`，表示具备基础任务点执行能力；不要仅填写新增的传感器能力。
-Cyvet 型号默认速度为 1.5 m/s，单机仍可覆盖；其他型号沿用公共速度 1.0 m/s。
+D1M 型号默认速度为 2.0 m/s，Cyvet 为 1.5 m/s，其他型号沿用公共速度 1.0 m/s。
 半分布式仍按平台任务 `requirements` 与心跳 `capabilities` 的原始编码精确匹配，不从
 `subDevices` 或模块开关推导能力，也不将 `visible_camera` 自动改为 `gimbal.vis`。
 迁移已有设备时保留原能力编码及速度；填写不同编码属于实际配置变更，会影响可执行任务范围。
@@ -113,6 +113,33 @@ Bringup 为现有文件接口自动生成只读用途的 JSON 快照，位于
 不需要编辑、提交或同步。半分布式 Agent 和 Bridge 读取该快照，Swarm 直接投影能力与速度，
 TaskHub 报告容量也使用同一配置。修改后重启对应服务，运行中不自动热更新。
 显式 `system_config_path` 仍按独立完整配置处理，请在该文件直接填写 `device_status`。
+
+### 云台连接与视频流
+
+云台、热成像和烟雾共用的设备连接，以及平台视频流列表，由 bringup 统一管理：
+
+- 公共默认：`config/system.yaml` 的 `sensor_gimbal.device` 和 `live_stream.streams`。
+- 机型差异：`config/models/<model>/system.yaml` 的同名字段。
+- 端侧单机参数：`config/robot.yaml` 的 `system.sensor_gimbal.device` 和
+  `system.live_stream.streams`，填写示例见 `robot.example.yaml`。
+
+设备连接字典逐项合并；视频流列表整表替换，`streams: []` 表示不配置视频流。
+启动时自动生成权限为 0600 的 YAML 快照，通过 `device_config_file` 和
+`live_stream_config_path` 传给模块。完整 system、业务模块、独立 platform bridge
+及 tmux 使用同一配置加载逻辑；修改后重启对应服务，无需编辑生成文件。
+
+需要完整外部文件时，可设置 `system.sensor_gimbal.device_config_file` 或
+`system.live_stream.config_path`；非空路径优先于对应内联配置，不与内联内容合并。
+云台还支持临时 launch 参数 `device_config_file:=...`，优先于 YAML 中的路径。
+旧的独立 system YAML 未填写内联字段和路径时，仍使用模块原有默认文件。
+
+端侧升级前保存原 `sensor_gimbal/config/device.yaml` 和
+`inspection_platform_bridge/config/live_streams.yaml` 的有效内容，将设备参数与完整
+`streams` 列表填入本机 `robot.yaml`。若已有 `system`，合并字段，不要重复创建该键。
+公共默认保留开发机原模块配置（两份配置的摄像头 IP 不同），不能代替现场参数；
+端侧必须确认设备连接 IP 和各流 URL。设备账号密码保留在 Git 忽略的 `robot.yaml`，
+不以开发机文件覆盖端侧单机配置。更新、构建并重启 system 后验证连接及两路推流；
+若服务使用显式 `system_config_path`，应修改该独立文件或移除入口覆盖以使用三层配置。
 
 ### 协同模式
 
@@ -274,7 +301,7 @@ navigation:
 上述片段用于 robot.yaml；公共或型号 navigate.yaml 中从 terrain 字段开始填写。
 默认 terrain 选择 param_default_gridmapper_local.yaml，参数值及 local 模式保持不变。
 
-### multi_map_nav 公共参数与插件差异
+### multi_map_nav 公共参数与型号覆盖
 
 公共入口为 `config/navigation/param_default_multi_map_nav.yaml`，按以下顺序合并：
 
@@ -285,26 +312,12 @@ param_default_multi_map_nav.yaml
   → 参数快照，通过 params_path 传给子 launch
 ```
 
-公共参数以原 new_local 为基准；X30/Cyvet 最终参数与原 new_local 一致，
-D1M 与原 straight_local 一致，但各型号的 normal_xy_tolerance 和
-normal_yaw_tolerance 均按当前要求覆盖为 0.25（分别为米和弧度）。
-各型号文件均显式维护 global_costmap 的 footprint 及上述两个容差字段，
-即使 footprint 与 default 相同也保留。local_costmap 的 footprint 仍继承 default。
-型号文件按字段覆盖，其他节点及 planner_server
-未被覆盖的通用参数继续继承。仅 GridBased.plugin 这个字段切换插件类型，
-不会增加第二个 planner_server，也不在运行中直接替换插件。
-
-| 参数 | 公共默认 / X30 / Cyvet | D1M 覆盖 |
-| --- | --- | --- |
-| inflation_layer.cost_scaling_factor | 5.0 | 3.0 |
-| inflation_layer.inflation_radius | 0.25 | 0.8 |
-| GridBased.cost_travel_multiplier | 10.0 | 2.0 |
-| GridBased.plugin | nav2_smac_planner::SmacPlanner2D | smac_straight_planner::SmacStraightPlanner |
-
-D1M 独有的完整 `straightening` 配置只保存在 D1M 型号文件中，不放进 default。
-原 new_local 独有的 `minimum_turning_radius: 0.0` 放在 X30/Cyvet 型号文件中，
-避免带入 D1M。没有 robot.yaml 时使用公共配置，不额外添加型号专属参数。
-原始两份配置移至 `test/fixtures/multi_map_nav/` 用于完整参数回归比对。
+公共 `GridBased` 采用 D1M 的 `smac_straight_planner::SmacStraightPlanner`，
+包括 `cost_travel_multiplier: 2.0` 和完整的 `straightening` 参数。
+各型号继承同一套规划器参数，并按型号覆盖代价地图和到点容差。
+公共全局代价地图的膨胀半径为 0.25 m，D1M 覆盖为 0.8 m。
+对应的代价缩放因子分别为 5.0 和 3.0。
+未配置 robot.yaml 时直接使用公共配置。
 
 所有型号的 `global_planner.config` 使用同一公共入口（Cyvet 直接继承公共选择）。
 bringup 合并 default、型号及单机参数后，将生成文件通过子 launch 的 params_path 传入。
@@ -362,8 +375,14 @@ slowdownDisThre=1.0、curvatureDecelGain=1.25 均按实机值配置。
 `frequency`、`health_timeout`、`data_timeout`、`command_timeout`、
 `rtk_max_speed`、`rtk_max_yaw_rate`。原有里程计检查参数仍在 `/**` 段维护。
 `param_default_faster_lio.yaml` 包含 `laser_mapping.ros__parameters.navigation_health`
-下的 `data_timeout`、`rtk_max_age`、`max_position_sigma`、`max_attitude_sigma_deg`。
-默认值与接入前节点实际采用的默认值一致，不调整停车、恢复或定位算法。
+下的 `data_timeout`、`rtk_max_age`、`max_position_sigma`、`max_attitude_sigma_deg`，
+以及 `max_position_speed_mps` 和独立的 `lidar` 质量上报配置。
+`lidar` 默认采用当前重定位配置的质量门限：`min_points: 400`、
+`min_effective_points: 200`、`min_inlier_ratio: 0.15`、`max_residual_rms: 0.25`（m）、
+`max_position_correction: 0.5`（m）、`max_rotation_correction_deg: 5.0`、`recovery_frames: 5`。
+这些配置仅控制健康报告；原有 `rtk.lidar_recovery` 仍独立控制算法，不相互回退或覆盖。
+最终位置的三维帧间速度严格超过 `max_position_speed_mps`（默认20m/s）时，即使RTK满足接管条件，
+也报告不可用；不修改滤波、融合或里程计输出。普通LiDAR质量失败仍允许可靠RTK报告降级接管。
 
 local_planner 子 launch 的 `config` 同时传给规划器、跟随器和门控。
 门控先读取包内 `navigation_safety.yaml`，再读取 `config`，后者覆盖前者；
@@ -388,6 +407,15 @@ navigation:
         ros__parameters:
           navigation_health:
             data_timeout: 0.3
+            max_position_speed_mps: 20.0
+            lidar:
+              min_points: 400
+              min_effective_points: 200
+              min_inlier_ratio: 0.15
+              max_residual_rms: 0.25
+              max_position_correction: 0.5
+              max_rotation_correction_deg: 5.0
+              recovery_frames: 5
 ```
 
 这些超时检查的对象不同，仍分别配置：规划器 `terrainTimeout` 约束地形；
@@ -616,7 +644,8 @@ realpath config/calibration/d1m.yaml
 地图目录等数据路径使用原有语义，
 建议写绝对路径；它们不属于本节的子模块配置文件入口。
 
-system 中的 `gimbal.params_file`、`live_stream.config_path`、`gas.params_file`、
+system 中的 `sensor_gimbal.device_config_file` 相对 `sensor_gimbal/config/`，
+默认文件名为 `device.yaml`。system 中的 `gimbal.params_file`、`live_stream.config_path`、`gas.params_file`、
 `sensor_rs485.params_file` 分别相对 `sensor_gimbal/config/`、
 `inspection_platform_bridge/config/`、`gas_monitor/config/`、`sensor_rs485/config/`。
 已有文件分别有 `stub_params.yaml`、`live_streams.yaml`、`gas_params_default.yaml`、

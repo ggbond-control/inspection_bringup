@@ -21,7 +21,7 @@ try:
 except ImportError:
     sys.exit('[error] PyYAML is required; install python3-yaml before building.')
 
-from update_repositories import clone_repository, update_repositories
+from update_repositories import branch_name, clone_repository, select_repository_paths, update_repositories
 
 
 BRINGUP = Path(__file__).resolve().parents[1]
@@ -94,12 +94,17 @@ def arguments():
     parser.add_argument('--check-updates', action='store_true')
     parser.add_argument('--update-current-branch', action='store_true')
     parser.add_argument('--update-only', action='store_true')
-    parser.add_argument('--checkout', choices=('dev', 'main'),
+    parser.add_argument('--checkout', type=branch_name,
                         help='switch remote-backed branches and exit without building; '
                              'main uses manifest preference or unique main/jazzy/master; '
                              'add an update option to fast-forward')
-    parser.add_argument('--remote', help='checkout remote (default: origin); requires --checkout')
+    parser.add_argument('--prune-branches', action='store_true',
+                        help='clean up branches deleted upstream and exit without building')
+    parser.add_argument('--remote', help='remote for checkout/pruning (default: origin)')
+    parser.add_argument('--repo', action='append', default=[], metavar='NAME_OR_PATH',
+                        help='limit checkout, pruning or update-only to a manifest path or unique directory name (repeatable)')
     args = parser.parse_args()
+    branch_operation = args.checkout or args.prune_branches
     if args.jobs is None:
         try:
             args.jobs = positive_jobs(os.environ.get('BUILD_JOBS', '1'))
@@ -108,12 +113,14 @@ def arguments():
     if args.skip_third_party and (args.rebuild_gtsam or args.rebuild_third_party):
         parser.error('--skip-third-party conflicts with --rebuild-gtsam/--rebuild-third-party')
     if (args.plan or args.check) and (args.fetch_only or args.update_only or
-                                    args.update_current_branch or args.check_updates or args.checkout):
+                                    args.update_current_branch or args.check_updates or branch_operation):
         parser.error('--plan/--check cannot fetch or update repositories')
     if args.checkout and (args.fetch_only or args.build_only):
         parser.error('--checkout conflicts with --fetch-only/--build-only')
-    if args.remote is not None and not args.checkout:
-        parser.error('--remote requires --checkout')
+    if args.repo and not (branch_operation or args.update_only):
+        parser.error('--repo requires --checkout, --prune-branches or --update-only')
+    if args.remote is not None and not branch_operation:
+        parser.error('--remote requires --checkout or --prune-branches')
     if args.remote is not None and (not args.remote or args.remote.startswith('-')):
         parser.error('invalid --remote')
     args.remote = args.remote or 'origin'
@@ -121,7 +128,7 @@ def arguments():
         if any(not re.fullmatch(r'[a-zA-Z0-9_]+', name) for name in args.select):
             parser.error('--select expects ROS package names, not repository paths')
         if (args.fetch_only or args.update_only or args.update_current_branch or args.check_updates or
-                args.checkout or args.third_party_only or args.rebuild_gtsam or args.rebuild_third_party):
+                branch_operation or args.third_party_only or args.rebuild_gtsam or args.rebuild_third_party):
             parser.error('--select cannot fetch/update repositories or rebuild third-party libraries')
         if args.interface_underlay and 'inspection_interfaces' in args.select:
             parser.error('--select inspection_interfaces conflicts with --interface-underlay')
@@ -168,6 +175,7 @@ class Build:
         self.repositories = read_yaml(self.repos_file).get('repositories', {})
         if not isinstance(self.repositories, dict) or not self.repositories:
             raise ValueError(f'no repositories found in {self.repos_file}')
+        self.selected_repository_paths = select_repository_paths(self.repositories, args.repo)
         self.third = self.workspaces['driver_ws'] / 'third_party'
         self.prefix = self.third / 'install'
         self.rmw = self.config.get('rmw_implementation', 'rmw_fastrtps_cpp')
@@ -211,7 +219,8 @@ class Build:
         return list(dict.fromkeys(sources))
 
     def branches(self):
-        for relative, spec in self.repositories.items():
+        for relative in self.selected_repository_paths:
+            spec = self.repositories[relative]
             repo = self.repo_path(relative)
             def git(*args):
                 result = subprocess.run(['git', '-C', str(repo), *args], text=True,
@@ -247,7 +256,8 @@ class Build:
             info(f"[branch] {relative}: {' '.join(details)}")
 
     def fetch(self):
-        for relative, spec in self.repositories.items():
+        for relative in self.selected_repository_paths:
+            spec = self.repositories[relative]
             repo = self.repo_path(relative)
             if spec.get('type', 'git') != 'git' or not spec.get('url'):
                 raise ValueError(f'invalid repository specification: {relative}')
@@ -265,7 +275,7 @@ class Build:
         info(f'[plan] interfaces: {self.interface}' + (' (external)' if self.args.interface_underlay else ' (build first)'))
         info(f'[plan] third-party: {self.prefix}; installed GTSAM is reused unless --rebuild-gtsam')
         info('[plan] stages: environment/dependencies -> interfaces -> third-party -> drivers -> algorithms')
-        for relative in self.repositories:
+        for relative in self.selected_repository_paths:
             info(f'[plan] repository: {relative} -> {self.repo_path(relative)}')
         if self.config.get('package_cmake_args'):
             info('[plan] package CMake settings: ' + json.dumps(self.config['package_cmake_args'], sort_keys=True))
@@ -587,20 +597,26 @@ class Build:
         self.plan()
         if self.args.plan:
             return
-        if not self.args.build_only and not self.args.check and not self.args.checkout:
+        branch_operation = self.args.checkout or self.args.prune_branches
+        if not self.args.build_only and not self.args.check and not branch_operation:
             STAGE = 'fetch'
             self.fetch()
-        if self.args.update_current_branch or self.args.update_only or self.args.checkout:
-            STAGE = 'checkout' if self.args.checkout else 'update'
+        update = self.args.update_current_branch or self.args.update_only
+        if update or branch_operation:
+            STAGE = 'checkout' if self.args.checkout else 'prune' if self.args.prune_branches else 'update'
             self.checkout_targets = update_repositories(
                 self.repos_file, self.root, self.workspaces['algor_ws'],
                 self.workspaces['driver_ws'], self.workspaces['task_ws'],
                 checkout=self.args.checkout, remote=self.args.remote,
-                update=self.args.update_current_branch or self.args.update_only, clone_depth=1) or {}
+                update=update, prune_branches=self.args.prune_branches, clone_depth=1,
+                repos=self.args.repo) or {}
         if not self.args.no_branch_check or self.args.check_updates:
             self.branches()
         if self.args.checkout:
             info('[done] checkout complete; no build performed')
+            return
+        if self.args.prune_branches:
+            info('[done] pruning complete; no build performed')
             return
         if self.args.fetch_only or self.args.update_only:
             info('[done] ' + ('fetch-only' if self.args.fetch_only else 'update-only') + ' complete')
