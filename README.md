@@ -83,6 +83,14 @@ an explicitly manifest-pinned tag are kept unchanged. To update without building
 src/inspection_bringup/scripts/build_inspection.sh --update-only
 ```
 
+`--update-only --repo NAME_OR_PATH` pulls the current branch of each selected
+repository using its Git configuration. Missing selected repositories are
+cloned first unless you pass `--build-only`.
+
+```bash
+src/inspection_bringup/scripts/build_inspection.sh --update-only --repo alarm_manager
+```
+
 `build_inspection.sh`, `build_navigation.sh`, and `build_cooperation.sh` support
 `--checkout BRANCH` and exit after branch operations. Add an update option for
 fast-forward synchronization. Run a separate command to build afterward.
@@ -113,7 +121,7 @@ src/inspection_bringup/scripts/build_navigation.sh
 Checkout rules (only repositories in the selected `.repos` file are managed;
 `inspection_bringup` itself is not implicitly switched):
 
-- Use `--repo NAME_OR_PATH` with `--checkout` or `--prune-branches` in any builder.
+- Use `--repo NAME_OR_PATH` with `--checkout`, `--prune-branches`, or `--update-only` in any builder.
   Use the exact manifest path (for example, `algor_ws/src/faster-slam`) or its
   unique final directory name. Repeat `--repo` to select multiple repositories.
   Unknown or ambiguous names fail before any repository changes. Follow-up

@@ -45,7 +45,7 @@ Options:
                       Add an update option for fast-forward synchronization.
   --prune-branches     Clean up branches deleted upstream and exit without building.
   --remote NAME        Remote for checkout/pruning (default: origin).
-  --repo NAME_OR_PATH   Limit checkout/pruning to a manifest path or unique directory name (repeatable).
+  --repo NAME_OR_PATH   Limit checkout, pruning or update-only to a manifest path or unique directory name (repeatable).
   -h, --help           Show this help.
 
 Build behavior:
@@ -233,8 +233,8 @@ if [[ "${REMOTE_SELECTED}" -eq 1 && -z "${CHECKOUT}" && "${PRUNE_BRANCHES}" -eq 
   echo "error: --remote requires --checkout or --prune-branches" >&2
   exit 2
 fi
-if [[ ${#REPOSITORY_SELECTORS[@]} -gt 0 && -z "${CHECKOUT}" && "${PRUNE_BRANCHES}" -eq 0 ]]; then
-  echo "error: --repo requires --checkout or --prune-branches" >&2
+if [[ ${#REPOSITORY_SELECTORS[@]} -gt 0 && -z "${CHECKOUT}" && "${PRUNE_BRANCHES}" -eq 0 && "${UPDATE_ONLY}" -eq 0 ]]; then
+  echo "error: --repo requires --checkout, --prune-branches or --update-only" >&2
   exit 2
 fi
 if [[ -z "${CHECKOUT_REMOTE}" || "${CHECKOUT_REMOTE}" == -* ]]; then
@@ -281,7 +281,7 @@ if [[ ! -d "${WORKSPACE_ROOT}/src" ]]; then
 fi
 
 fetch_missing_repositories() {
-  python3 - "$WORKSPACE_ROOT" "$REPOS_FILE" "$CHECKOUT_REMOTE" "$CHECKOUT" "$SCRIPT_DIR" <<'PY'
+  python3 - "$WORKSPACE_ROOT" "$REPOS_FILE" "$CHECKOUT_REMOTE" "$CHECKOUT" "$SCRIPT_DIR" "${REPOSITORY_SELECTORS[@]}" <<'PY'
 import os
 import sys
 from pathlib import Path
@@ -289,7 +289,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, sys.argv[5])
-from update_repositories import clone_repository
+from update_repositories import clone_repository, select_repository_paths
 
 workspace_root = sys.argv[1]
 repos_file = sys.argv[2]
@@ -303,7 +303,13 @@ repositories = data.get("repositories", {})
 if not repositories:
     raise SystemExit(f"no repositories found in {repos_file}")
 
-for rel_path, spec in repositories.items():
+try:
+    selected = select_repository_paths(repositories, sys.argv[6:])
+except ValueError as exc:
+    raise SystemExit(f'[error] {exc}')
+
+for rel_path in selected:
+    spec = repositories[rel_path]
     relative_path = Path(rel_path)
     if relative_path.is_absolute() or '..' in relative_path.parts or len(relative_path.parts) < 2:
         raise SystemExit(f'invalid managed repository path: {rel_path}')
@@ -441,9 +447,9 @@ update_current_branches() {
   fi
   if [[ "${PRUNE_BRANCHES}" -eq 1 ]]; then
     options+=(--prune-branches)
-    if [[ -z "${CHECKOUT}" && "${UPDATE_CURRENT_BRANCH}" -eq 1 ]]; then
-      options+=(--update-only)
-    fi
+  fi
+  if [[ "${UPDATE_ONLY}" -eq 1 || ( "${PRUNE_BRANCHES}" -eq 1 && -z "${CHECKOUT}" && "${UPDATE_CURRENT_BRANCH}" -eq 1 ) ]]; then
+    options+=(--update-only)
   fi
   if [[ -n "${CHECKOUT}" || "${PRUNE_BRANCHES}" -eq 1 ]]; then
     options+=(--remote "${CHECKOUT_REMOTE}")

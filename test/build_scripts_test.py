@@ -780,6 +780,48 @@ class RepositoryUpdatesTest(unittest.TestCase):
         manifest.write_text(json.dumps(data))
         return seed, repo, other, manifest, command, relative
 
+    def test_repo_update_only_scopes_pull_clone_and_status(self):
+        for script in (*SCRIPTS, 'build_cooperation.sh'):
+            with self.subTest(script=script):
+                seed, repo, other, _, command, relative = self.selection_fixture(script)
+                before = self.git(other, 'rev-parse', 'HEAD')
+                self.upstream_commit(seed)
+                latest = self.git(seed, 'rev-parse', 'HEAD')
+
+                result = self.run_update(command, '--update-only', '--repo', relative, '--check-updates')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f'[update] {relative}: git pull', result.stdout)
+                self.assertEqual(self.git(repo, 'rev-parse', 'HEAD'), latest)
+                self.assertEqual(self.git(other, 'rev-parse', 'HEAD'), before)
+                self.assertEqual(self.git(other, 'rev-parse', 'origin/main'), before)
+
+                shutil.rmtree(other)
+                result = self.run_update(command, '--update-only', '--repo', 'module', '--build-only')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse(other.exists())
+
+                shutil.rmtree(repo)
+                result = self.run_update(command, '--update-only', '--repo', 'module')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f'[update] {relative}: git pull', result.stdout)
+                self.assertEqual(self.git(repo, 'rev-parse', 'HEAD'), latest)
+                self.assertFalse(other.exists())
+
+    def test_repo_update_only_validates_all_selectors_before_cloning_or_pulling(self):
+        for script in (*SCRIPTS, 'build_cooperation.sh'):
+            with self.subTest(script=script):
+                seed, repo, other, _, command, _ = self.selection_fixture(script)
+                before = self.git(other, 'rev-parse', 'HEAD')
+                self.upstream_commit(seed)
+                shutil.rmtree(repo)
+                result = self.run_update(command, '--update-only', '--repo', 'module',
+                                         '--repo', 'other', '--repo', 'typo')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("unknown --repo 'typo'", result.stderr)
+                self.assertFalse(repo.exists())
+                self.assertEqual(self.git(other, 'rev-parse', 'HEAD'), before)
+                self.assertEqual(self.git(other, 'rev-parse', 'origin/main'), before)
+
     def test_repo_checkout_is_scoped_and_recovers_missing_origin_and_clone(self):
         for script in (*SCRIPTS, 'build_cooperation.sh'):
             with self.subTest(script=script):

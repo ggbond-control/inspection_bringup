@@ -102,7 +102,7 @@ def arguments():
                         help='clean up branches deleted upstream and exit without building')
     parser.add_argument('--remote', help='remote for checkout/pruning (default: origin)')
     parser.add_argument('--repo', action='append', default=[], metavar='NAME_OR_PATH',
-                        help='limit checkout/pruning to a manifest path or unique directory name (repeatable)')
+                        help='limit checkout, pruning or update-only to a manifest path or unique directory name (repeatable)')
     args = parser.parse_args()
     branch_operation = args.checkout or args.prune_branches
     if args.jobs is None:
@@ -117,8 +117,8 @@ def arguments():
         parser.error('--plan/--check cannot fetch or update repositories')
     if args.checkout and (args.fetch_only or args.build_only):
         parser.error('--checkout conflicts with --fetch-only/--build-only')
-    if args.repo and not branch_operation:
-        parser.error('--repo requires --checkout or --prune-branches')
+    if args.repo and not (branch_operation or args.update_only):
+        parser.error('--repo requires --checkout, --prune-branches or --update-only')
     if args.remote is not None and not branch_operation:
         parser.error('--remote requires --checkout or --prune-branches')
     if args.remote is not None and (not args.remote or args.remote.startswith('-')):
@@ -175,6 +175,7 @@ class Build:
         self.repositories = read_yaml(self.repos_file).get('repositories', {})
         if not isinstance(self.repositories, dict) or not self.repositories:
             raise ValueError(f'no repositories found in {self.repos_file}')
+        self.selected_repository_paths = select_repository_paths(self.repositories, args.repo)
         self.third = self.workspaces['driver_ws'] / 'third_party'
         self.prefix = self.third / 'install'
         self.rmw = self.config.get('rmw_implementation', 'rmw_fastrtps_cpp')
@@ -218,7 +219,7 @@ class Build:
         return list(dict.fromkeys(sources))
 
     def branches(self):
-        for relative in select_repository_paths(self.repositories, self.args.repo):
+        for relative in self.selected_repository_paths:
             spec = self.repositories[relative]
             repo = self.repo_path(relative)
             def git(*args):
@@ -255,7 +256,8 @@ class Build:
             info(f"[branch] {relative}: {' '.join(details)}")
 
     def fetch(self):
-        for relative, spec in self.repositories.items():
+        for relative in self.selected_repository_paths:
+            spec = self.repositories[relative]
             repo = self.repo_path(relative)
             if spec.get('type', 'git') != 'git' or not spec.get('url'):
                 raise ValueError(f'invalid repository specification: {relative}')
@@ -273,7 +275,7 @@ class Build:
         info(f'[plan] interfaces: {self.interface}' + (' (external)' if self.args.interface_underlay else ' (build first)'))
         info(f'[plan] third-party: {self.prefix}; installed GTSAM is reused unless --rebuild-gtsam')
         info('[plan] stages: environment/dependencies -> interfaces -> third-party -> drivers -> algorithms')
-        for relative in self.repositories:
+        for relative in self.selected_repository_paths:
             info(f'[plan] repository: {relative} -> {self.repo_path(relative)}')
         if self.config.get('package_cmake_args'):
             info('[plan] package CMake settings: ' + json.dumps(self.config['package_cmake_args'], sort_keys=True))

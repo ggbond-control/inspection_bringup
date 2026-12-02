@@ -34,14 +34,14 @@ def arguments():
                         help='clean up branches deleted upstream and exit without building')
     parser.add_argument('--remote', help='remote for checkout/pruning (default: origin)')
     parser.add_argument('--repo', action='append', default=[], metavar='NAME_OR_PATH',
-                        help='limit checkout/pruning to a manifest path or unique directory name (repeatable)')
+                        help='limit checkout, pruning or update-only to a manifest path or unique directory name (repeatable)')
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error('build jobs must be a positive integer')
     if args.checkout and (args.fetch_only or args.build_only):
         parser.error('--checkout conflicts with --fetch-only/--build-only')
-    if args.repo and not (args.checkout or args.prune_branches):
-        parser.error('--repo requires --checkout or --prune-branches')
+    if args.repo and not (args.checkout or args.prune_branches or args.update_only):
+        parser.error('--repo requires --checkout, --prune-branches or --update-only')
     if args.remote is not None and not (args.checkout or args.prune_branches):
         parser.error('--remote requires --checkout or --prune-branches')
     if args.remote is not None and (not args.remote or args.remote.startswith('-')):

@@ -377,8 +377,8 @@ def stale_upstream(path):
 def update_repositories(repos_file, workspace_root, algor_ws=None, driver_ws=None, task_ws=None,
                         *, checkout=None, remote='origin', update=None, prune_branches=False,
                         clone_depth=None, repos=()):
-    if repos and not (checkout or prune_branches):
-        raise ValueError('--repo requires --checkout or --prune-branches')
+    if repos and not (checkout or prune_branches or update):
+        raise ValueError('--repo requires --checkout, --prune-branches or --update-only')
     if checkout is not None:
         try:
             branch_name(checkout)
@@ -389,18 +389,19 @@ def update_repositories(repos_file, workspace_root, algor_ws=None, driver_ws=Non
     if update is None:
         update = bool(checkout) or not prune_branches
     entries = managed_repositories(repos_file, workspace_root, algor_ws, driver_ws, task_ws,
-                                   require_git=not (checkout or prune_branches))
-    if checkout or prune_branches:
+                                   require_git=not (checkout or prune_branches or repos))
+    if repos or checkout or prune_branches:
         entries = filter_repositories(entries, repos)
+    if checkout or prune_branches:
         targets = manage_branches(entries, checkout, remote, update, prune_branches, clone_depth,
                                   selected=bool(repos))
         if checkout or not update:
             return targets
 
     for relative, spec, path in entries:
-        if prune_branches:
-            if not path.exists():
-                continue
+        if prune_branches and not path.exists():
+            continue
+        if prune_branches or repos:
             validate_repository(path)
         branch = subprocess.run(
             ['git', '-C', str(path), 'symbolic-ref', '--quiet', 'HEAD'],
@@ -443,15 +444,15 @@ def main():
     parser.add_argument('--prune-branches', action='store_true', help='clean up branches deleted upstream')
     parser.add_argument('--remote', help='remote for checkout/pruning (default: origin)')
     parser.add_argument('--repo', action='append', default=[], metavar='NAME_OR_PATH',
-                        help='limit checkout/pruning to a manifest path or unique directory name (repeatable)')
+                        help='limit checkout, pruning or update-only to a manifest path or unique directory name (repeatable)')
     update = parser.add_mutually_exclusive_group()
     update.add_argument('--no-update', action='store_true', help='checkout without merging remote updates')
-    update.add_argument('--update-only', action='store_true', help='also update branches when pruning')
+    update.add_argument('--update-only', action='store_true', help='update current branches, including after pruning')
     args = parser.parse_args()
     if args.no_update and not args.checkout:
         parser.error('--no-update requires --checkout')
-    if args.repo and not (args.checkout or args.prune_branches):
-        parser.error('--repo requires --checkout or --prune-branches')
+    if args.repo and not (args.checkout or args.prune_branches or args.update_only):
+        parser.error('--repo requires --checkout, --prune-branches or --update-only')
     if args.remote not in (None, 'origin') and not (args.checkout or args.prune_branches):
         parser.error('--remote requires --checkout or --prune-branches')
     if args.remote is not None and (not args.remote or args.remote.startswith('-')):
