@@ -8,6 +8,7 @@ WORKSPACE_ROOT="$(cd "${BRINGUP_DIR}/../.." && pwd)"
 TARGET_PACKAGE="inspection_bringup"
 TARGET_PACKAGE_SET=0
 SELECT_PACKAGES=()
+REPOSITORY_SELECTORS=()
 FETCH_ONLY=0
 BUILD_ONLY=0
 RUN_ROSDEP=0
@@ -44,6 +45,7 @@ Options:
                       Add an update option for fast-forward synchronization.
   --prune-branches     Clean up branches deleted upstream and exit without building.
   --remote NAME        Remote for checkout/pruning (default: origin).
+  --repo NAME_OR_PATH   Limit checkout/pruning to a manifest path or unique directory name (repeatable).
   -h, --help           Show this help.
 
 Build behavior:
@@ -168,6 +170,18 @@ while [[ $# -gt 0 ]]; do
       REMOTE_SELECTED=1
       shift
       ;;
+    --repo)
+      if [[ $# -lt 2 || -z "$2" || "$2" == -* ]]; then
+        echo "error: --repo requires a module name or path" >&2
+        exit 2
+      fi
+      REPOSITORY_SELECTORS+=("$2")
+      shift 2
+      ;;
+    --repo=*)
+      REPOSITORY_SELECTORS+=("${1#--repo=}")
+      shift
+      ;;
     --repos-file)
       if [[ $# -lt 2 ]]; then
         echo "error: --repos-file requires a path" >&2
@@ -217,6 +231,10 @@ if [[ -n "${CHECKOUT}" && ( "${FETCH_ONLY}" -eq 1 || "${BUILD_ONLY}" -eq 1 ) ]];
 fi
 if [[ "${REMOTE_SELECTED}" -eq 1 && -z "${CHECKOUT}" && "${PRUNE_BRANCHES}" -eq 0 ]]; then
   echo "error: --remote requires --checkout or --prune-branches" >&2
+  exit 2
+fi
+if [[ ${#REPOSITORY_SELECTORS[@]} -gt 0 && -z "${CHECKOUT}" && "${PRUNE_BRANCHES}" -eq 0 ]]; then
+  echo "error: --repo requires --checkout or --prune-branches" >&2
   exit 2
 fi
 if [[ -z "${CHECKOUT_REMOTE}" || "${CHECKOUT_REMOTE}" == -* ]]; then
@@ -311,12 +329,15 @@ PY
 }
 
 print_repository_branches() {
-  python3 - "$WORKSPACE_ROOT" "$REPOS_FILE" "$CHECK_UPDATES" <<'PY'
+  python3 - "$WORKSPACE_ROOT" "$REPOS_FILE" "$CHECK_UPDATES" "$SCRIPT_DIR" "${REPOSITORY_SELECTORS[@]}" <<'PY'
 import os
 import subprocess
 import sys
 
 import yaml
+
+sys.path.insert(0, sys.argv[4])
+from update_repositories import select_repository_paths
 
 workspace_root = sys.argv[1]
 repos_file = sys.argv[2]
@@ -382,7 +403,7 @@ def update_status(repo_path):
     return f"upstream={upstream} {state}"
 
 
-for rel_path in repositories:
+for rel_path in select_repository_paths(repositories, sys.argv[5:]):
     abs_path = os.path.join(workspace_root, rel_path)
 
     if not os.path.exists(abs_path):
@@ -408,6 +429,10 @@ PY
 
 update_current_branches() {
   local options=()
+  local repo
+  for repo in "${REPOSITORY_SELECTORS[@]}"; do
+    options+=("--repo=${repo}")
+  done
   if [[ -n "${CHECKOUT}" ]]; then
     options+=(--checkout "${CHECKOUT}")
     if [[ "${UPDATE_CURRENT_BRANCH}" -eq 0 ]]; then

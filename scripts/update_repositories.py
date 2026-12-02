@@ -62,6 +62,30 @@ def managed_repositories(repos_file, workspace_root, algor_ws=None, driver_ws=No
         yield relative, spec, path
 
 
+def select_repository_paths(paths, repos):
+    """Resolve all selectors first and return matching paths in manifest order."""
+    paths = list(paths)
+    if not repos:
+        return paths
+    selected = set()
+    for repo in repos:
+        if repo in paths:
+            selected.add(repo)
+            continue
+        matches = [path for path in paths if Path(path).name == repo]
+        if not matches:
+            raise ValueError(f'unknown --repo {repo!r}; specify a path or directory name from the .repos file')
+        if len(matches) > 1:
+            raise ValueError(f'ambiguous --repo {repo!r}; use a full manifest path: {", ".join(matches)}')
+        selected.add(matches[0])
+    return [path for path in paths if path in selected]
+
+
+def filter_repositories(entries, repos):
+    by_path = {entry[0]: entry for entry in entries}
+    return [by_path[path] for path in select_repository_paths(by_path, repos)]
+
+
 def git(path, *args):
     result = subprocess.run(['git', '-C', str(path), *args], capture_output=True, text=True)
     if result.returncode:
@@ -76,7 +100,7 @@ def ref_exists(path, ref):
 
 def remote_refs(path, remote):
     refs = {}
-    for line in git(path, 'ls-remote', '--heads', '--tags', remote).splitlines():
+    for line in git(path, 'ls-remote', '--heads', '--tags', '--', remote).splitlines():
         sha, ref = line.split('\t', 1)
         refs[ref] = sha
     return refs
@@ -108,26 +132,28 @@ def checkout_target(spec, refs, mode, remote):
                      'set main_branch in the .repos entry')
 
 
-def clone_repository(path, spec, *, checkout=None, remote='origin', depth=None):
+def clone_repository(path, spec, *, checkout=None, remote='origin', depth=None, require_target=False):
     """Clone the resolved branch directly; a stale manifest branch cannot block checkout."""
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     version = spec.get('version')
     if checkout:
-        refs = remote_refs(path.parent, spec['url'])
+        refs = remote_refs(Path.cwd(), spec['url'])
         try:
             target = checkout_target(spec, refs, checkout, remote)
             version = target if target is not None else version
         except MissingRemoteBranch:
+            if require_target:
+                raise
             # Fall back to an existing manifest version or the remote default.
             if f'refs/heads/{version}' not in refs and f'refs/tags/{version}' not in refs:
                 version = None
+    path.parent.mkdir(parents=True, exist_ok=True)
     command = ['git', 'clone', '--origin', remote]
     if depth:
         command += ['--depth', str(depth)]
     if version:
         command += ['--branch', str(version)]
-    result = subprocess.run([*command, spec['url'], str(path)])
+    result = subprocess.run([*command, '--', spec['url'], str(path)])
     if result.returncode:
         raise ValueError(f'clone failed: {path}')
 
@@ -270,7 +296,7 @@ def prune_repository(relative, path, remote, refs):
         print(f'{prefix} {git(path, "branch", "-d", "--", name)}', flush=True)
 
 
-def manage_branches(entries, checkout, remote, update, prune_branches, clone_depth):
+def manage_branches(entries, checkout, remote, update, prune_branches, clone_depth, *, selected=False):
     """Process each repository independently, then report actual failures."""
     operation = 'checkout' if checkout else 'prune'
     targets = {}
@@ -284,11 +310,17 @@ def manage_branches(entries, checkout, remote, update, prune_branches, clone_dep
                 if not checkout:
                     print(f'[prune] {relative}: skip; repository is missing', flush=True)
                     continue
-                clone_repository(path, spec, checkout=checkout, remote=remote, depth=clone_depth)
+                clone_repository(path, spec, checkout=checkout, remote=remote, depth=clone_depth,
+                                 require_target=selected)
             validate_repository(path)
             if remote not in git(path, 'remote').splitlines():
-                raise ValueError(f'remote {remote!r} does not exist')
-            refs = remote_refs(path, remote)
+                if not (selected and checkout and remote == 'origin'):
+                    raise ValueError(f'remote {remote!r} does not exist')
+                refs = remote_refs(path, spec['url'])
+                if checkout_target(spec, refs, checkout, remote) is not None or prune_branches:
+                    git(path, 'remote', 'add', '--', remote, spec['url'])
+            else:
+                refs = remote_refs(path, remote)
             if checkout:
                 try:
                     target = checkout_repository(relative, spec, path, checkout, remote, refs, update)
@@ -305,6 +337,9 @@ def manage_branches(entries, checkout, remote, update, prune_branches, clone_dep
                 prune_repository(relative, path, remote, refs)
             if not checkout or target is not None:
                 completed.append(relative)
+        except MissingRemoteBranch as exc:
+            print(f'[{operation}] {relative}: skip; {exc}', flush=True)
+            skipped.append(relative)
         except (OSError, ValueError) as exc:
             errors.append(f'{relative}: {exc}')
             print(f'[{operation}] {relative}: failed; {exc}', file=sys.stderr, flush=True)
@@ -341,7 +376,9 @@ def stale_upstream(path):
 
 def update_repositories(repos_file, workspace_root, algor_ws=None, driver_ws=None, task_ws=None,
                         *, checkout=None, remote='origin', update=None, prune_branches=False,
-                        clone_depth=None):
+                        clone_depth=None, repos=()):
+    if repos and not (checkout or prune_branches):
+        raise ValueError('--repo requires --checkout or --prune-branches')
     if checkout is not None:
         try:
             branch_name(checkout)
@@ -354,11 +391,11 @@ def update_repositories(repos_file, workspace_root, algor_ws=None, driver_ws=Non
     entries = managed_repositories(repos_file, workspace_root, algor_ws, driver_ws, task_ws,
                                    require_git=not (checkout or prune_branches))
     if checkout or prune_branches:
-        targets = manage_branches(entries, checkout, remote, update, prune_branches, clone_depth)
+        entries = filter_repositories(entries, repos)
+        targets = manage_branches(entries, checkout, remote, update, prune_branches, clone_depth,
+                                  selected=bool(repos))
         if checkout or not update:
             return targets
-        entries = managed_repositories(repos_file, workspace_root, algor_ws, driver_ws, task_ws,
-                                       require_git=False)
 
     for relative, spec, path in entries:
         if prune_branches:
@@ -405,12 +442,16 @@ def main():
     parser.add_argument('--checkout', type=branch_name)
     parser.add_argument('--prune-branches', action='store_true', help='clean up branches deleted upstream')
     parser.add_argument('--remote', help='remote for checkout/pruning (default: origin)')
+    parser.add_argument('--repo', action='append', default=[], metavar='NAME_OR_PATH',
+                        help='limit checkout/pruning to a manifest path or unique directory name (repeatable)')
     update = parser.add_mutually_exclusive_group()
     update.add_argument('--no-update', action='store_true', help='checkout without merging remote updates')
     update.add_argument('--update-only', action='store_true', help='also update branches when pruning')
     args = parser.parse_args()
     if args.no_update and not args.checkout:
         parser.error('--no-update requires --checkout')
+    if args.repo and not (args.checkout or args.prune_branches):
+        parser.error('--repo requires --checkout or --prune-branches')
     if args.remote not in (None, 'origin') and not (args.checkout or args.prune_branches):
         parser.error('--remote requires --checkout or --prune-branches')
     if args.remote is not None and (not args.remote or args.remote.startswith('-')):
@@ -419,7 +460,7 @@ def main():
     try:
         update_repositories(args.repos_file, args.workspace_root, args.algor_ws, args.driver_ws, args.task_ws,
                             checkout=args.checkout, remote=args.remote or 'origin',
-                            prune_branches=args.prune_branches, update=should_update)
+                            prune_branches=args.prune_branches, update=should_update, repos=args.repo)
     except (OSError, ValueError, yaml.YAMLError) as exc:
         parser.exit(1, f'[error] {exc}\n')
 

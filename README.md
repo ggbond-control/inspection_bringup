@@ -100,6 +100,9 @@ src/inspection_bringup/scripts/build_navigation.sh --checkout main --update-curr
 # Switch and fast-forward only; do not build.
 src/inspection_bringup/scripts/build_inspection.sh --checkout dev --update-only
 
+# Switch and fast-forward only alarm_manager.
+src/inspection_bringup/scripts/build_inspection.sh --checkout dev --repo alarm_manager --update-only
+
 # Select a remote explicitly; existing repositories must have this remote configured.
 src/inspection_bringup/scripts/build_navigation.sh --checkout main --remote gitlab --update-only
 
@@ -110,6 +113,11 @@ src/inspection_bringup/scripts/build_navigation.sh
 Checkout rules (only repositories in the selected `.repos` file are managed;
 `inspection_bringup` itself is not implicitly switched):
 
+- Use `--repo NAME_OR_PATH` with `--checkout` or `--prune-branches` in any builder.
+  Use the exact manifest path (for example, `algor_ws/src/faster-slam`) or its
+  unique final directory name. Repeat `--repo` to select multiple repositories.
+  Unknown or ambiguous names fail before any repository changes. Follow-up
+  updates and branch status checks use the same selection.
 - Repositories are processed independently in manifest order. Git validates the
   requested branch name. For names other than `main`, repositories that publish
   the branch switch to it. The others report a skip and keep their current checkout.
@@ -135,10 +143,12 @@ Checkout rules (only repositories in the selected `.repos` file are managed;
 - Shallow/single-branch clones fetch the target explicitly and extend their fetch
   mapping when needed, so later ordinary `git pull` also works on the target.
 - Missing repositories are cloned when their turn is reached, directly at the
-  resolved branch or pinned tag. If the requested branch is absent and the
-  command is using a name other than `main`, cloning uses the manifest version
-  or remote default branch and reports the skipped checkout.
-  They use the manifest URL and name that remote according to `--remote`.
+  resolved branch or pinned tag. With `--repo`, a missing target branch skips
+  cloning. Without `--repo`, a missing target other than `main` falls back to
+  cloning the manifest version or remote default branch.
+  Clones use the manifest URL and name the remote according to `--remote`.
+  For an existing repository missing `origin`, a checkout with `--repo` checks
+  the manifest URL and configures `origin` if the target branch exists there.
   Unfinished Git operations and branches occupied in other worktrees fail that
   repository; other repositories are still processed.
   Local edits (including staged changes and untracked files) are allowed when
@@ -166,7 +176,8 @@ update option, pruning runs before `git pull`.
 
 ```bash
 src/inspection_bringup/scripts/build_inspection.sh --prune-branches
-src/inspection_bringup/scripts/build_inspection.sh --checkout main --prune-branches
+src/inspection_bringup/scripts/build_inspection.sh --prune-branches --repo alarm_manager
+src/inspection_bringup/scripts/build_inspection.sh --checkout main --prune-branches --repo alarm_manager
 ```
 
 If `git pull` fails because the current upstream was deleted, the second command
@@ -306,7 +317,7 @@ The cooperation builder fetches/builds all nine device packages by default.
 It reuses the existing repository helper and supports the same update options as
 `build_inspection.sh`, including
 `--fetch-only`, `--build-only`, `--check-updates`, `--update-only`, `--checkout`, `--prune-branches`,
-`--repos-file` and `--rosdep`. Existing repositories are not updated automatically.
+`--repo`, `--repos-file` and `--rosdep`. Existing repositories are not updated automatically.
 Use `--workspace-root` and `--task-workspace` for nonstandard locations. Build
 outputs are always under the destination workspace, never under `src`.
 The cooperation builder sources ROS and task_ws's `local_setup.bash`, without

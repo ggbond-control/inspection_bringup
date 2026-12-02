@@ -21,7 +21,7 @@ try:
 except ImportError:
     sys.exit('[error] PyYAML is required; install python3-yaml before building.')
 
-from update_repositories import branch_name, clone_repository, update_repositories
+from update_repositories import branch_name, clone_repository, select_repository_paths, update_repositories
 
 
 BRINGUP = Path(__file__).resolve().parents[1]
@@ -101,6 +101,8 @@ def arguments():
     parser.add_argument('--prune-branches', action='store_true',
                         help='clean up branches deleted upstream and exit without building')
     parser.add_argument('--remote', help='remote for checkout/pruning (default: origin)')
+    parser.add_argument('--repo', action='append', default=[], metavar='NAME_OR_PATH',
+                        help='limit checkout/pruning to a manifest path or unique directory name (repeatable)')
     args = parser.parse_args()
     branch_operation = args.checkout or args.prune_branches
     if args.jobs is None:
@@ -115,6 +117,8 @@ def arguments():
         parser.error('--plan/--check cannot fetch or update repositories')
     if args.checkout and (args.fetch_only or args.build_only):
         parser.error('--checkout conflicts with --fetch-only/--build-only')
+    if args.repo and not branch_operation:
+        parser.error('--repo requires --checkout or --prune-branches')
     if args.remote is not None and not branch_operation:
         parser.error('--remote requires --checkout or --prune-branches')
     if args.remote is not None and (not args.remote or args.remote.startswith('-')):
@@ -214,7 +218,8 @@ class Build:
         return list(dict.fromkeys(sources))
 
     def branches(self):
-        for relative, spec in self.repositories.items():
+        for relative in select_repository_paths(self.repositories, self.args.repo):
+            spec = self.repositories[relative]
             repo = self.repo_path(relative)
             def git(*args):
                 result = subprocess.run(['git', '-C', str(repo), *args], text=True,
@@ -601,7 +606,8 @@ class Build:
                 self.repos_file, self.root, self.workspaces['algor_ws'],
                 self.workspaces['driver_ws'], self.workspaces['task_ws'],
                 checkout=self.args.checkout, remote=self.args.remote,
-                update=update, prune_branches=self.args.prune_branches, clone_depth=1) or {}
+                update=update, prune_branches=self.args.prune_branches, clone_depth=1,
+                repos=self.args.repo) or {}
         if not self.args.no_branch_check or self.args.check_updates:
             self.branches()
         if self.args.checkout:
