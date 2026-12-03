@@ -27,7 +27,7 @@ Local planning uses `config/navigation/param_default_local_planner.yaml` plus
 `param_<model>_local_planner.yaml` in each model directory. The complete `flat`,
 `offroad`, and `initialModel` settings live only in model files. Shared defaults
 follow the X30 baseline with omni tracking and `odomTimestampCheckEn: true`.
-D1M overrides timestamp checking to false and alone defines `turn_preferred` and `turn_*`
+D1M overrides timestamp checking to false and alone defines `turn_feasible` and `turn_*`
 parameters. Cyvet geometry, motion models, and tracking settings follow its
 deployed configuration.
 Child parameter file paths use the owning ROS package's configuration directory

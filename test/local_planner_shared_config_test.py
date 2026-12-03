@@ -67,7 +67,7 @@ class SharedPlannerConfiguration(unittest.TestCase):
         model_path = self.root / 'models/d1m/navigation/param_d1m_local_planner.yaml'
         model = cfg.read_yaml(model_path)
         for node in ('localPlanner', 'pathFollower'):
-            model[node]['ros__parameters']['tracking_mode'] = 'turn_preferred'
+            model[node]['ros__parameters']['tracking_mode'] = 'turn_feasible'
         model_path.write_text(yaml.safe_dump(model))
         actual, _ = self.load({'/**': {'ros__parameters': {'tracking_mode': 'omni'}}})
         for node in ('localPlanner', 'pathFollower'):
@@ -88,7 +88,7 @@ class SharedPlannerConfiguration(unittest.TestCase):
         nav = self.root / 'models/d1m/navigate.yaml'
         model = cfg.read_yaml(nav)
         model['local_planner'] = {'parameters': {
-            'pathFollower': {'ros__parameters': {'tracking_mode': 'turn_preferred'}}}}
+            'pathFollower': {'ros__parameters': {'tracking_mode': 'turn_feasible'}}}}
         nav.write_text(yaml.safe_dump(model))
         actual, _ = self.load({'/**': {'ros__parameters': {'tracking_mode': 'omni'}}})
         for node in ('localPlanner', 'pathFollower'):
@@ -97,9 +97,9 @@ class SharedPlannerConfiguration(unittest.TestCase):
     def test_same_layer_node_specific_value_still_wins(self):
         actual, _ = self.load({
             '/**': {'ros__parameters': {'tracking_mode': 'omni'}},
-            'pathFollower': {'ros__parameters': {'tracking_mode': 'turn_preferred'}}})
+            'pathFollower': {'ros__parameters': {'tracking_mode': 'turn_feasible'}}})
         self.assertEqual(self.effective(actual, 'localPlanner')['tracking_mode'], 'omni')
-        self.assertEqual(self.effective(actual, 'pathFollower')['tracking_mode'], 'turn_preferred')
+        self.assertEqual(self.effective(actual, 'pathFollower')['tracking_mode'], 'turn_feasible')
 
     def test_other_robot_profiles_keep_their_modes_and_no_d1m_capabilities(self):
         for model in ('x30', 'cyvet', 'tank'):
@@ -131,7 +131,7 @@ class SharedPlannerConfiguration(unittest.TestCase):
         self.assertEqual(actual['cmd_vel_guard']['ros__parameters'], {'limit': 7})
 
     def test_direct_model_path_uses_the_same_shared_override_rules(self):
-        base = {'pathFollower': {'ros__parameters': {'tracking_mode': 'turn_preferred'}}}
+        base = {'pathFollower': {'ros__parameters': {'tracking_mode': 'omni'}}}
         model = self.root / 'models/d1m/navigation/complete.yaml'
         model.write_text(yaml.safe_dump(base))
         path = cfg.layered_parameter_file('${INSPECTION_CONFIG_DIR}/models/d1m/navigation/complete.yaml',
