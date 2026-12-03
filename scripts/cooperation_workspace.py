@@ -12,14 +12,14 @@ import yaml
 from bringup_config import load_config, read_yaml
 
 PACKAGES = (
-    'capability_mission_planner', 'fleet_leader_election', 'mission_execution_agent',
-    'fleet_traffic_client',
+    'coordination_robot_planner', 'coordination_robot_election',
+    'coordination_robot_agent', 'coordination_robot_traffic',
     'swarm_protocol', 'swarm_consensus', 'swarm_mission_planner',
     'swarm_execution_agent', 'swarm_mqtt_transport', 'swarm_mission_coordinator',
 )
 DATA_PACKAGES = {
-    'mission_execution_agent': ('coordination', 'agent'),
-    'fleet_leader_election': ('coordination', 'election'),
+    'coordination_robot_agent': ('coordination', 'agent'),
+    'coordination_robot_election': ('coordination', 'election'),
     'swarm_consensus': ('swarm', 'consensus'),
     'swarm_mission_coordinator': ('swarm', 'coordinator'),
     'swarm_mqtt_transport': ('swarm', 'transport'),
@@ -79,8 +79,8 @@ def migrate(args):
         source_repo = task / 'src' / package
         destination = workspace / 'src' / package / 'runtime'
         configured = settings.get(stack, {}).get(section, {}).get('data_root')
-        explicit = {'mission_execution_agent': args.agent_data,
-                    'fleet_leader_election': args.election_data}.get(package)
+        explicit = {'coordination_robot_agent': args.agent_data,
+                    'coordination_robot_election': args.election_data}.get(package)
         candidates = [explicit] if explicit else [source_repo / 'runtime']
         if not explicit and configured:
             candidates.append(Path(configured).expanduser())

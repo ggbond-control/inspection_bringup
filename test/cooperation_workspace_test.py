@@ -45,7 +45,7 @@ class CooperationWorkspace(unittest.TestCase):
     def test_check_rejects_legacy_artifacts_and_nested_workspaces(self):
         workspace.check(self.coop, self.task)
         for area in ('src', 'build', 'install'):
-            path = self.task / area / 'mission_execution_agent'
+            path = self.task / area / 'coordination_robot_agent'
             path.mkdir(parents=True)
             with self.assertRaisesRegex(ValueError, 'legacy cooperation'):
                 workspace.check(self.coop, self.task)
@@ -70,6 +70,15 @@ class CooperationWorkspace(unittest.TestCase):
         self.save_robot()
         result = subprocess.run(args, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 255)
+
+    def test_manifest_contains_only_device_packages_and_main_branches(self):
+        entries = yaml.safe_load((ROOT / 'config/cooperation_deps.repos').read_text())['repositories']
+        self.assertEqual(set(entries), {'src/' + name for name in workspace.PACKAGES})
+        self.assertEqual(len(entries), 10)
+        for name, entry in entries.items():
+            self.assertEqual(entry['main_branch'], 'main')
+            self.assertEqual(entry['url'], 'https://github.com/ggbond-control/' + name[4:] + '.git')
+            self.assertNotIn('version', entry)
 
     def test_swarm_has_one_data_root_and_coordination_has_package_roots(self):
         config = cfg.load_config('system', config_dir=self.config, resolve=False)
@@ -116,11 +125,11 @@ class CooperationWorkspace(unittest.TestCase):
         return path
 
     def test_migration_backs_up_state_git_and_config_and_archives_old_install(self):
-        repo = self.repo('fleet_leader_election')
+        repo = self.repo('coordination_robot_election')
         data = repo / 'runtime'
         data.mkdir()
         (data / 'election_state.json').write_text('{"term": 17, "voted_for": "TEST-A"}')
-        artifact = self.task / 'install/fleet_leader_election'
+        artifact = self.task / 'install/coordination_robot_election'
         artifact.mkdir(parents=True)
         (artifact / 'old.txt').write_text('old build')
         before = (self.config / 'robot.yaml').read_text()
@@ -136,16 +145,16 @@ class CooperationWorkspace(unittest.TestCase):
                 patch.object(workspace.subprocess, 'check_output', side_effect=lambda cmd, **_: str(repo) if cmd[0] == 'git' else ''):
             workspace.main()
         self.assertFalse(repo.exists())
-        self.assertTrue((self.coop / 'src/fleet_leader_election/.git').exists())
-        self.assertEqual((self.coop / 'src/fleet_leader_election/local.txt').read_text(), 'keep uncommitted work')
-        state = self.coop / 'src/fleet_leader_election/runtime/election_state.json'
+        self.assertTrue((self.coop / 'src/coordination_robot_election/.git').exists())
+        self.assertEqual((self.coop / 'src/coordination_robot_election/local.txt').read_text(), 'keep uncommitted work')
+        state = self.coop / 'src/coordination_robot_election/runtime/election_state.json'
         self.assertEqual(json.loads(state.read_text())['term'], 17)
         self.assertFalse(artifact.exists())
         backup, = (self.root / 'cooperation-backups').iterdir()
         self.assertEqual(backup.stat().st_mode & 0o777, 0o700)
         with tarfile.open(backup / 'before-migration.tar.gz') as archive:
             self.assertTrue(any(name.endswith('/.git/HEAD') for name in archive.getnames()))
-        self.assertEqual(cfg.read_yaml(self.config / 'robot.yaml')['system']['cooperation']['coordination']['election']['data_root'], str(self.coop / 'src/fleet_leader_election/runtime'))
+        self.assertEqual(cfg.read_yaml(self.config / 'robot.yaml')['system']['cooperation']['coordination']['election']['data_root'], str(self.coop / 'src/coordination_robot_election/runtime'))
         workspace.check(self.coop, self.task)
         # Also support cleanup after a repository was already moved manually.
         artifact.mkdir(parents=True)
@@ -160,8 +169,8 @@ class CooperationWorkspace(unittest.TestCase):
         workspace.check(self.coop, self.task)
 
     def test_conflicts_fail_without_moving_or_rewriting(self):
-        repo = self.repo('mission_execution_agent')
-        (self.coop / 'src/mission_execution_agent').mkdir(parents=True)
+        repo = self.repo('coordination_robot_agent')
+        (self.coop / 'src/coordination_robot_agent').mkdir(parents=True)
         result = self.command('migrate', '--robot-id', 'TEST-A', '--apply', '--tasks-stopped')
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(repo.exists())
@@ -197,18 +206,25 @@ class CooperationWorkspace(unittest.TestCase):
                 subprocess.run(['git', '-C', str(seed), *args], env=env, check=True)
         publish('first')
         manifest = self.root / 'test.repos'
-        manifest.write_text(yaml.safe_dump({'repositories': {'src/module': {'type': 'git', 'url': str(remote)}}}))
+        packages = [name for name in workspace.PACKAGES if name.startswith('coordination_')]
+        manifest.write_text(yaml.safe_dump({'repositories': {f'src/{name}': {
+            'type': 'git', 'url': str(remote), 'main_branch': 'main'} for name in packages}}))
         command = ['bash', str(ROOT / 'scripts/build_cooperation.sh'), '--workspace-root', str(self.coop),
                    '--task-workspace', str(self.task), '--repos-file', str(manifest), '--no-branch-check']
         result = subprocess.run([*command, '--fetch-only'], env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        repo = self.coop / 'src/module'
-        (repo / 'local.txt').write_text('preserve me')
+        for name in packages:
+            repo = self.coop / 'src' / name
+            self.assertEqual(subprocess.check_output(
+                ['git', '-C', str(repo), 'branch', '--show-current'], text=True).strip(), 'main')
+            (repo / 'local.txt').write_text('preserve me')
         publish('second')
         result = subprocess.run([*command, '--update-only'], env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((repo / 'version.txt').read_text(), 'second')
-        self.assertEqual((repo / 'local.txt').read_text(), 'preserve me')
+        for name in packages:
+            repo = self.coop / 'src' / name
+            self.assertEqual((repo / 'version.txt').read_text(), 'second')
+            self.assertEqual((repo / 'local.txt').read_text(), 'preserve me')
         self.assertFalse((self.coop / 'build').exists())
 
     def test_missing_explicit_source_is_not_silently_migrated(self):
@@ -402,6 +418,7 @@ class CooperationWorkspace(unittest.TestCase):
             self.assertIn(package, command['args'])
         self.assertNotIn('/stale', command['ament'])
         self.assertNotIn('/stale', command['py'])
+        self.assertIn('-DCMAKE_BUILD_TYPE=Release', command['args'])
         self.assertFalse((self.coop / 'src/build').exists())
 
 

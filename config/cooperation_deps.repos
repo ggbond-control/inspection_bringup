@@ -1,15 +1,19 @@
 repositories:
-  src/capability_mission_planner:
+  src/coordination_robot_planner:
     type: git
-    url: https://github.com/ggbond-control/capability_mission_planner.git
-    main_branch: master
-  src/fleet_leader_election:
+    url: https://github.com/ggbond-control/coordination_robot_planner.git
+    main_branch: main
+  src/coordination_robot_election:
     type: git
-    url: https://github.com/ggbond-control/fleet_leader_election.git
-    main_branch: master
-  src/mission_execution_agent:
+    url: https://github.com/ggbond-control/coordination_robot_election.git
+    main_branch: main
+  src/coordination_robot_agent:
     type: git
-    url: https://github.com/ggbond-control/mission_execution_agent.git
+    url: https://github.com/ggbond-control/coordination_robot_agent.git
+    main_branch: main
+  src/coordination_robot_traffic:
+    type: git
+    url: https://github.com/ggbond-control/coordination_robot_traffic.git
     main_branch: main
   src/swarm_protocol:
     type: git
