@@ -405,24 +405,29 @@ def snapshot(source, destination):
 def release_adjustments(sources):
     # Restrict changes to release copies. Runtime data belongs to the invoking user,
     # never the read-only installed prefix or the original developer's workspace.
-    if COMPONENT == 'cooperation':
-        for relative in ('coordination_robot_agent/coordination_robot_agent/node.py',
-                         'coordination_robot_election/coordination_robot_election/ros_node.py'):
-            path = sources / relative
-            original = 'Path(__file__).resolve().parent.parent / "runtime"'
-            replacement = f'Path.home() / ".ros" / "cooperation" / "{relative.split("/")[0]}"'
-            text = path.read_text()
-            if original not in text and replacement not in text:
-                raise ValueError(f'{path}: runtime default changed; review release adaptation')
-            write(path, text.replace(original, replacement))
-        return
-    if COMPONENT == 'task':
-        cmake = sources / 'sensor_gimbal/CMakeLists.txt'
-        text = cmake.read_text()
-        text = text.replace('HIK_SDK_LIB_DIR="${HKNETSDK_LIB_DIR}"',
-                            'HIK_SDK_LIB_DIR="/opt/inspection/task/vendor/lib"')
-        write(cmake, text)
-        return
+    RELEASE_ADJUSTMENTS[COMPONENT](sources)
+
+
+def adjust_cooperation_sources(sources):
+    for relative in ('coordination_robot_agent/coordination_robot_agent/node.py',
+                     'coordination_robot_election/coordination_robot_election/ros_node.py'):
+        path = sources / relative
+        original = 'Path(__file__).resolve().parent.parent / "runtime"'
+        replacement = f'Path.home() / ".ros" / "cooperation" / "{relative.split("/")[0]}"'
+        text = path.read_text()
+        if original not in text and replacement not in text:
+            raise ValueError(f'{path}: runtime default changed; review release adaptation')
+        write(path, text.replace(original, replacement))
+
+
+def adjust_task_sources(sources):
+    cmake = sources / 'sensor_gimbal/CMakeLists.txt'
+    text = cmake.read_text().replace('HIK_SDK_LIB_DIR="${HKNETSDK_LIB_DIR}"',
+                                     'HIK_SDK_LIB_DIR="/opt/inspection/task/vendor/lib"')
+    write(cmake, text)
+
+
+def adjust_navigation_sources(sources):
     for package in ('faster_lio', 'gridmapper'):
         directory = sources / package
         if package not in SOURCES:
@@ -462,6 +467,9 @@ inline const std::string &runtime_root() {
 }
 #define ROOT_DIR navigation_release::runtime_root().c_str()
 '''.replace('PACKAGE', package))
+
+
+def adjust_driver_sources(sources):
     if 'ndt_omp' not in SOURCES:
         return
     ndt = sources / 'ndt_omp/CMakeLists.txt'
@@ -703,10 +711,17 @@ def cache_digest(value):
 
 
 def install_digest():
-    if not PREFIX.is_dir() or not (PREFIX / 'local_setup.bash').is_file():
+    return installed_tree_digest(PREFIX)
+
+
+def installed_tree_digest(prefix, *, omit_provenance=False):
+    if not (prefix / 'local_setup.bash').is_file():
         return None
     files = []
-    for path in sorted(PREFIX.rglob('*')):
+    for path in sorted(prefix.rglob('*')):
+        relative = path.relative_to(prefix).as_posix()
+        if omit_provenance and relative == 'share/control_release/manifest.json':
+            continue
         if '__pycache__' in path.parts or path.suffix == '.pyc':
             continue
         if path.is_symlink():
@@ -715,7 +730,7 @@ def install_digest():
             value = ('file', path.stat().st_mode & 0o777, digest(path))
         else:
             continue
-        files.append((str(path.relative_to(PREFIX)), value))
+        files.append((relative, value))
     return cache_digest(files)
 
 
@@ -725,7 +740,7 @@ def build_input_digest(manifest):
     rules = {key: spec.get(key) for key in ('packages', 'embedded_packages', 'native_libraries',
                                           'cmake_args', 'prefix', 'recipe_revision')}
     return cache_digest(dict(cache_version=1, rules=rules, architecture=manifest['architecture'],
-                             code=BUILD_RULES_SHA,
+                             code=(BUILD_RULES_SHA, COMPONENT_BUILD_RULES_SHA[COMPONENT]),
                              cpu_flags=CPU_FLAGS[manifest['architecture']],
                              environment=manifest.get('builder_environment') or manifest.get('builder_image'),
                              packages={name: {key: value.get(key) for key in ('commit', 'sha256')}
@@ -1050,7 +1065,7 @@ def driver_provenance_id(provenance):
     return cache_digest(identity)
 
 
-def migrate_driver_identity(work, provenance):
+def migrate_driver_identity(work, provenance, payload_id=None, archive_sha=None):
     state = work / 'build-state.json'
     if not state.is_file() or (work / 'build-in-progress').exists():
         return
@@ -1058,10 +1073,15 @@ def migrate_driver_identity(work, provenance):
     legacy = cache_digest({key: provenance.get(key) for key in
                            ('architecture', 'packages', 'native', 'builder_image',
                             'release_recipe_sha256', 'packaging_recipe_sha256')})
-    if driver_build_id(previous) != legacy:
+    if payload_id is None:
+        matches = driver_build_id(previous) == legacy
+    else:
+        matches = (archive_sha and previous.get('driver', {}).get('sha256') == archive_sha and
+                   driver_build_id(previous) in (legacy, driver_provenance_id(provenance)))
+    if not matches:
         return
     verified_key = previous.get('build_input_sha256') == build_input_digest(previous)
-    previous['driver']['build_id'] = driver_provenance_id(provenance)
+    previous['driver']['build_id'] = payload_id or driver_provenance_id(provenance)
     if verified_key:
         previous['build_input_sha256'] = build_input_digest(previous)
     write(state, json.dumps(previous, indent=2))
@@ -1087,23 +1107,27 @@ def driver_underlay(args, work, architecture):
         if subprocess.run(['dpkg', '--compare-versions', left, op, right]).returncode:
             raise ValueError(f'build driver {version} is outside [{minimum}, {maximum})')
     directory = work / 'driver-underlay'
-    cached_provenance = directory / DRIVER_PREFIX.relative_to('/') / 'share/control_release/manifest.json'
-    if cached_provenance.is_file():
-        migrate_driver_identity(work, json.loads(cached_provenance.read_text()))
+    prefix = directory / DRIVER_PREFIX.relative_to('/')
+    cached_provenance = prefix / 'share/control_release/manifest.json'
     checksum = digest(deb)
     stamp = work / 'driver-underlay.sha256'
-    if not stamp.exists() or stamp.read_text().strip() != checksum:
+    cached_sha = stamp.read_text().strip() if stamp.is_file() else None
+    cached_payload = installed_tree_digest(prefix, omit_provenance=True)
+    old_provenance = json.loads(cached_provenance.read_text()) if cached_provenance.is_file() else None
+    payload_id = cached_payload
+    if cached_sha != checksum or not cached_payload or old_provenance is None:
+        stamp.unlink(missing_ok=True)
         if directory.exists():
             shutil.rmtree(directory)
         directory.parent.mkdir(parents=True, exist_ok=True)
         run(['dpkg-deb', '-x', deb, directory])
+        payload_id = installed_tree_digest(prefix, omit_provenance=True)
+        if not payload_id or not cached_provenance.is_file():
+            raise ValueError('driver deb does not contain its build underlay')
         write(stamp, checksum)
-    if not (directory / DRIVER_PREFIX.relative_to('/') / 'local_setup.bash').is_file():
-        raise ValueError('driver deb does not contain its build underlay')
-    provenance = json.loads((directory / DRIVER_PREFIX.relative_to('/') /
-                             'share/control_release/manifest.json').read_text())
-    build_id = driver_provenance_id(provenance)
-    return {'version': version, 'sha256': checksum, 'build_id': build_id}, minimum, maximum
+    if cached_payload and old_provenance and cached_sha:
+        migrate_driver_identity(work, old_provenance, cached_payload, cached_sha)
+    return {'version': version, 'sha256': checksum, 'build_id': payload_id}, minimum, maximum
 
 
 def source_cache_status(previous, current, package_only=False):
@@ -1340,8 +1364,20 @@ def build_components_sequential(args):
             driver_deb = artifact
 
 
-BUILD_RULES_SHA = cache_digest([inspect.getsource(function) for function in
-                               (inside, build_native, release_adjustments, prepare_bridge_sources, environment)])
+RELEASE_ADJUSTMENTS = {
+    'driver': adjust_driver_sources,
+    'navigation': adjust_navigation_sources,
+    'task': adjust_task_sources,
+    'cooperation': adjust_cooperation_sources,
+}
+BUILD_RULES_SHA = cache_digest([inspect.getsource(function) for function in (inside, environment)])
+COMPONENT_BUILD_RULES_SHA = {
+    component: cache_digest([inspect.getsource(function) for function in functions])
+    for component, functions in {
+        **{name: (adjustment,) for name, adjustment in RELEASE_ADJUSTMENTS.items()},
+        'driver': (adjust_driver_sources, build_native, prepare_bridge_sources),
+    }.items()
+}
 
 
 if __name__ == '__main__':

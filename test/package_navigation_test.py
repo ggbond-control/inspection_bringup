@@ -152,6 +152,32 @@ class Packaging(unittest.TestCase):
             self.assertNotEqual(release.build_input_digest(manifest), baseline)
         self.assertEqual(release.build_input_digest(dict(manifest, version='2', requested_tag='v2')), baseline)
 
+    def test_cooperation_rules_do_not_change_other_build_keys(self):
+        manifest = dict(architecture='amd64', packages={}, native={})
+        baseline = {}
+        for component in release.COMPONENTS:
+            release.configure_component(component)
+            baseline[component] = release.build_input_digest(manifest)
+        with patch.dict(release.COMPONENT_BUILD_RULES_SHA, cooperation='modified'):
+            for component in release.COMPONENTS:
+                release.configure_component(component)
+                self.assertEqual(release.build_input_digest(manifest) == baseline[component],
+                                 component != 'cooperation')
+
+    def test_driver_payload_id_ignores_provenance_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            prefix = Path(temp)
+            release.write(prefix / 'local_setup.bash', '# setup\n')
+            manifest = prefix / 'share/control_release/manifest.json'
+            release.write(manifest, '{"version":"1"}')
+            payload = prefix / 'lib/example.so'
+            release.write(payload, 'original')
+            original = release.installed_tree_digest(prefix, omit_provenance=True)
+            release.write(manifest, '{"version":"2","build_input_sha256":"updated"}')
+            self.assertEqual(release.installed_tree_digest(prefix, omit_provenance=True), original)
+            release.write(payload, 'changed')
+            self.assertNotEqual(release.installed_tree_digest(prefix, omit_provenance=True), original)
+
     def test_deb_reuse_checks_version_checksum_and_packaging_rules(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

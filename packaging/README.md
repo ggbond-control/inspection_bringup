@@ -301,7 +301,7 @@ with an older cache establishes these fingerprints using its existing objects.
 Changing only the Debian version or runtime dependency declarations does not
 require recompilation. Source reference changes pointing to the same commit also
 reuse compilation; provenance changes may still require repackaging.
-Driver underlay identity uses its actual build and installed-output fingerprints,
+Driver underlay identity uses the extracted files, file modes and symlink targets,
 excluding requested tags, ref names and Debian archive versions. Releasing an
 identical driver under a new version therefore preserves consumer compile caches.
 Older identities are migrated from the cached underlay manifest only when they
