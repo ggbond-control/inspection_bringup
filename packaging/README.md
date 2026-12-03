@@ -54,7 +54,7 @@ The table below describes the shipped catalog:
 | `control-driver` | `inspection_interfaces`, `robots_dog_msgs`, `control_input_msgs`, `gnss_driver`, `livox_ros_driver2`, `ndt_omp`, `nav_bridge`, embedded `uniubi` and `uniubi_motion_client`, GTSAM and Livox SDK | `/opt/inspection/driver` |
 | `control-navigation` | `faster_lio`, `gridmapper`, `local_planner`, `multi_map_nav`, `smac_straight_planner` | `/opt/inspection/navigation` |
 | `control-task` | `alarm_manager`, `light_manager`, `acoustic_monitor`, `gas_monitor`, `sensor_rs485`, `sensor_gimbal`, `inspection_charge_executor`, `inspection_platform_bridge`, `inspection_task_hub` | `/opt/inspection/task` |
-| `control-cooperation` | `capability_mission_planner`, `fleet_leader_election`, `mission_execution_agent`, `swarm_protocol`, `swarm_consensus`, `swarm_mission_planner`, `swarm_execution_agent`, `swarm_mqtt_transport`, `swarm_mission_coordinator` | `/opt/inspection/cooperation` |
+| `control-cooperation` | `coordination_robot_planner`, `coordination_robot_election`, `coordination_robot_agent`, `coordination_robot_traffic`, `swarm_protocol`, `swarm_consensus`, `swarm_mission_planner`, `swarm_execution_agent`, `swarm_mqtt_transport`, `swarm_mission_coordinator` | `/opt/inspection/cooperation` |
 
 Driver explicitly enables X30, D1 Max, Cyvet, TANK and R750 bridge executables
 on both architectures. An unavailable SDK/backend stops the build instead of
@@ -103,9 +103,9 @@ system:
   cooperation:
     coordination:
       agent:
-        data_root: ~/.ros/cooperation/mission_execution_agent
+        data_root: ~/.ros/cooperation/coordination_robot_agent
       election:
-        data_root: ~/.ros/cooperation/fleet_leader_election
+        data_root: ~/.ros/cooperation/coordination_robot_election
     swarm:
       consensus:
         data_root: ~/.ros/cooperation/swarm_consensus
@@ -124,9 +124,14 @@ Device settings still select `disabled`, `coordination`, or `swarm`; installing
 a deb does not enable a mode or start services. Explicit `data_root` values
 override defaults, including existing source-adjacent paths in `system.yaml`.
 Migrate existing runtime state before changing those paths. Release copies of
-the legacy agent/election defaults use `~/.ros/cooperation/<package>`; Swarm
+the coordination agent/election defaults use `~/.ros/cooperation/<package>`. Swarm
 already defaults to user-writable directories. No original package source,
 runtime state, maps, device credentials or bringup code is included in this deb.
+
+After a package is removed or renamed in the catalog, run the affected component
+without `--select` or `--package-only`. The build deletes retired source copies
+and Git caches and recreates that component's merged build and install directories.
+Previously published archives in `dist/` remain available.
 
 ## Prerequisites
 

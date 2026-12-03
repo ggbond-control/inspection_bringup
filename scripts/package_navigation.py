@@ -406,8 +406,8 @@ def release_adjustments(sources):
     # Restrict changes to release copies. Runtime data belongs to the invoking user,
     # never the read-only installed prefix or the original developer's workspace.
     if COMPONENT == 'cooperation':
-        for relative in ('mission_execution_agent/mission_execution_agent/node.py',
-                         'fleet_leader_election/fleet_election/ros_node.py'):
+        for relative in ('coordination_robot_agent/coordination_robot_agent/node.py',
+                         'coordination_robot_election/coordination_robot_election/ros_node.py'):
             path = sources / relative
             original = 'Path(__file__).resolve().parent.parent / "runtime"'
             replacement = f'Path.home() / ".ros" / "cooperation" / "{relative.split("/")[0]}"'
@@ -564,6 +564,43 @@ def prune_obsolete(previous, current):
             raise ValueError(f'invalid cached install path: {path}')
         if path.is_symlink() or path.is_file():
             path.unlink()
+
+
+def reset_removed_package_cache(work, args):
+    expected = set(SOURCES) | set(COMPONENT_CONFIG[COMPONENT].get('embedded_packages', {}))
+    state = work / 'build-state.json'
+    indexes = work / 'install/share/ament_index/resource_index/packages'
+    recorded = set()
+    for path in (state, work / 'inputs.json'):
+        if path.is_file():
+            recorded.update(json.loads(path.read_text()).get('packages', {}))
+    if indexes.is_dir():
+        recorded.update(path.name for path in indexes.iterdir())
+    removed = recorded - expected
+    if not removed:
+        return
+    if args.package_only or args.select:
+        raise ValueError('cached package list changed; run a full component build before reusing it')
+    print('[cache] removing obsolete packages: ' + ', '.join(sorted(removed)), flush=True)
+    # Colcon's merged install contains shared hooks outside per-package manifests.
+    for relative in ('build', 'install', 'stage'):
+        path = work / relative
+        if path.is_symlink():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path)
+    for name in removed:
+        if not re.fullmatch(r'[a-z][a-z0-9_]*', name):
+            continue
+        for relative in ('repositories', 'sources'):
+            path = work / relative / name
+            if path.is_symlink():
+                path.unlink()
+            elif path.is_dir():
+                shutil.rmtree(path)
+    for filename in ('installed-files.json', 'last-execution.json', 'build-in-progress',
+                     'inputs.json', 'build-state.json'):
+        (work / filename).unlink(missing_ok=True)
 
 
 def driver_build_id(manifest):
@@ -1162,6 +1199,7 @@ def build_component(args):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         previous_sources = cached_sources(work) if not args.package_only else {}
         check_cache_architecture(work, architecture)
+        reset_removed_package_cache(work, args)
         image = subprocess.run(['docker', 'image', 'inspect', image_name], stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL).returncode == 0
         if args.rebuild_image or not image:

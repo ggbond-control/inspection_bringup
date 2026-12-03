@@ -441,13 +441,17 @@ class Packaging(unittest.TestCase):
             release.main()
         self.assertEqual(build.call_args.args[0].select, ['swarm_protocol'])
         self.assertEqual(release.PREFIX, Path('/opt/inspection/cooperation'))
-        self.assertEqual(len(release.SOURCES), 9)
+        repos = release.yaml.safe_load((release.ROOT / 'config/cooperation_deps.repos').read_text())
+        self.assertEqual(release.SOURCES, {
+            Path(path).name: spec['url'].rsplit('/', 1)[1].removesuffix('.git')
+            for path, spec in repos['repositories'].items()
+        })
         self.assertFalse(release.NATIVE)
         self.assertNotIn('inspection_interfaces', release.SOURCES)
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            for relative in ('mission_execution_agent/mission_execution_agent/node.py',
-                             'fleet_leader_election/fleet_election/ros_node.py'):
+            for relative in ('coordination_robot_agent/coordination_robot_agent/node.py',
+                             'coordination_robot_election/coordination_robot_election/ros_node.py'):
                 release.write(root / relative, 'root = Path(__file__).resolve().parent.parent / "runtime"\n')
             release.release_adjustments(root)
             release.release_adjustments(root)
@@ -455,6 +459,27 @@ class Packaging(unittest.TestCase):
                 self.assertIn('Path.home() / ".ros" / "cooperation"', path.read_text())
                 self.assertNotIn('__file__', path.read_text())
         release.configure_component('navigation')
+
+    def test_removed_package_invalidates_merged_install_and_preserves_current_sources(self):
+        release.configure_component('cooperation')
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            old = 'mission_execution_agent'
+            for path in ('build/swarm_protocol/object', 'install/lib/untracked-old-file',
+                         f'install/share/ament_index/resource_index/packages/{old}',
+                         f'sources/{old}/package.xml', f'repositories/{old}/.git/config',
+                         'sources/swarm_protocol/package.xml', 'dist/previous.deb'):
+                release.write(root / path, '')
+            args = type('Args', (), dict(package_only=True, select=None))()
+            with self.assertRaisesRegex(ValueError, 'run a full component build'):
+                release.reset_removed_package_cache(root, args)
+            self.assertTrue((root / 'install').exists())
+            args.package_only = False
+            release.reset_removed_package_cache(root, args)
+            for path in ('build', 'install', f'sources/{old}', f'repositories/{old}'):
+                self.assertFalse((root / path).exists(), path)
+            self.assertTrue((root / 'sources/swarm_protocol/package.xml').is_file())
+            self.assertTrue((root / 'dist/previous.deb').is_file())
 
     def test_catalog_is_the_source_for_package_mapping_and_component_metadata(self):
         catalog = copy.deepcopy(release.CATALOG)

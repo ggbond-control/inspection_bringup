@@ -7,11 +7,12 @@ components:
     prefix: /opt/inspection/cooperation
     image: &builder_image inspection-release-builder:jazzy-{architecture}
     dockerfile: &builder_dockerfile navigation/Dockerfile
-    recipe_revision: cooperation-v1
+    recipe_revision: cooperation-v2
     packages:
-      capability_mission_planner: capability_mission_planner
-      fleet_leader_election: fleet_leader_election
-      mission_execution_agent: mission_execution_agent
+      coordination_robot_planner: coordination_robot_planner
+      coordination_robot_election: coordination_robot_election
+      coordination_robot_agent: coordination_robot_agent
+      coordination_robot_traffic: coordination_robot_traffic
       swarm_protocol: swarm_protocol
       swarm_consensus: swarm_consensus
       swarm_mission_planner: swarm_mission_planner

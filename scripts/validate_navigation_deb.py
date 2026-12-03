@@ -74,13 +74,17 @@ def main():
                                     ('inspection_task_hub', 'task_hub_node')]:
             assert os.access(task / 'lib' / package / executable, os.X_OK), executable
     if has_cooperation:
-        for module in ('fleet_election.ros_node', 'mission_execution_agent.node',
+        for module in ('coordination_robot_election.ros_node', 'coordination_robot_agent.node',
+                       'coordination_robot_traffic',
                        'swarm_protocol.ros', 'swarm_consensus.node', 'swarm_execution_agent.node',
                        'swarm_mission_coordinator.node', 'swarm_mission_planner.node',
                        'swarm_mqtt_transport.node'):
             importlib.import_module(module)
-        assert os.access('/opt/inspection/cooperation/lib/capability_mission_planner/'
-                         'capability_mission_planner_node', os.X_OK)
+        for name in ('coordination_robot_planner', 'coordination_robot_election',
+                     'coordination_robot_agent', 'coordination_robot_traffic'):
+            assert Path(get_package_prefix(name)) == Path('/opt/inspection/cooperation')
+            if name != 'coordination_robot_traffic':
+                assert os.access(f'/opt/inspection/cooperation/lib/{name}/{name}_node', os.X_OK)
     if not has_navigation:
         print(f'PASS: {len(manifests)} components, bridge executables, interfaces and {count} ELF files')
         return
