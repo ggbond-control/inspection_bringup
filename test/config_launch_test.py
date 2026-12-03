@@ -509,6 +509,50 @@ class LaunchConfiguration(unittest.TestCase):
                  if isinstance(a, DeclareLaunchArgument)}
         self.assertFalse(names & {'cooperation_mode', 'swarm_config_path', 'enable_mission_execution_agent'})
 
+    def test_coordination_uses_new_packages_and_preserves_ros_identities(self):
+        from cooperation import launch_actions
+        from launch_ros.actions import Node
+
+        self.robot['system']['cooperation'] = {'mode': 'coordination'}
+        self.write_robot()
+        config = cfg.load_config('system')
+        with patch('launch_ros.actions.Node', wraps=Node) as factory:
+            launch_actions(config)
+        calls = [call.kwargs for call in factory.call_args_list]
+        self.assertEqual([(c['package'], c['executable'], c['name']) for c in calls], [
+            ('coordination_robot_election', 'coordination_robot_election_node', 'fleet_leader_election'),
+            ('coordination_robot_planner', 'coordination_robot_planner_node', 'capability_mission_planner'),
+            ('coordination_robot_agent', 'coordination_robot_agent_node', 'mission_execution_agent'),
+        ])
+        agent = calls[2]['parameters'][0]
+        self.assertEqual(agent['task_hub_start_service'], '/start_route')
+        self.assertEqual(agent['task_hub_cancel_service'], '/cancel_route')
+        self.assertTrue(agent['data_root'].endswith('/coordination_robot_agent/runtime'))
+        self.assertFalse({'planning_leader', 'leader_epoch', 'map_root_directory'} & agent.keys())
+        for section in ('agent', 'election'):
+            config['cooperation']['coordination'][section].pop('data_root')
+        with patch('launch_ros.actions.Node', wraps=Node) as factory:
+            launch_actions(config)
+        self.assertEqual(factory.call_args_list[0].kwargs['parameters'][0]['data_root'], '')
+        self.assertEqual(factory.call_args_list[2].kwargs['parameters'][0]['data_root'], '')
+
+        def share(name):
+            if name == 'coordination_robot_traffic':
+                raise LookupError(name)
+            return str(self.prefix)
+
+        with patch('ament_index_python.packages.get_package_share_directory', side_effect=share), \
+                patch('launch_ros.actions.Node') as node:
+            with self.assertRaisesRegex(RuntimeError, 'coordination_robot_traffic'):
+                launch_actions(config)
+            node.assert_not_called()
+        config['cooperation']['mode'] = 'disabled'
+        with patch('ament_index_python.packages.get_package_share_directory') as lookup, \
+                patch('launch_ros.actions.Node') as node:
+            launch_actions(config)
+            lookup.assert_not_called()
+            node.assert_not_called()
+
     def test_gimbal_cli_relative_path_uses_sensor_gimbal_config_directory(self):
         context = context_for(system, enable_sensor_gimbal='true', gimbal_params_file='./stub_params.yaml')
         with patch.object(system, 'get_package_share_directory',
