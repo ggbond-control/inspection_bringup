@@ -51,9 +51,9 @@ localPlanner:
     motionBlockEn: true  # 是否启用运动阻塞检测并上报上层
     motionBlockStartupGrace: 2.0  # 新目标或定位恢复后的阻塞检测宽限期（s）
     motionBlockNoPathTimeout: 3.0  # 持续没有局部路径时判定阻塞的时长（s）
-    motionBlockShortWindow: 4.0  # 短窗口低进展检测时长（s）
-    motionBlockShortMinDisplacement: 0.12  # 短窗口内最小平移位移阈值（m）
-    motionBlockShortMinYawChange: 0.30  # 短窗口内最小偏航变化阈值（rad）
+    motionBlockShortWindow: 8.0  # 短窗口低进展检测时长（s）
+    motionBlockShortMinDisplacement: 0.10  # 短窗口内最小平移位移阈值（m）
+    motionBlockShortMinYawChange: 0.25  # 短窗口内最小偏航变化阈值（rad）
     motionBlockOscillationWindow: 10.0  # 长窗口左右徘徊检测时长（s）
     motionBlockOscillationMinTravel: 1.0  # 长窗口触发徘徊检测所需最小累计路程（m）
     motionBlockOscillationMaxDisplacement: 0.30  # 徘徊检测允许的最大净位移（m）
