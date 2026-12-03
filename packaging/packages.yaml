@@ -5,8 +5,8 @@ components:
   cooperation:
     deb_name: control-cooperation
     prefix: /opt/inspection/cooperation
-    image: inspection-cooperation-builder:jazzy-{architecture}
-    dockerfile: navigation/Dockerfile.cooperation
+    image: &builder_image inspection-release-builder:jazzy-{architecture}
+    dockerfile: &builder_dockerfile navigation/Dockerfile
     recipe_revision: cooperation-v1
     packages:
       capability_mission_planner: capability_mission_planner
@@ -30,8 +30,8 @@ components:
   driver:
     deb_name: control-driver
     prefix: /opt/inspection/driver
-    image: inspection-control-builder:jazzy-{architecture}
-    dockerfile: navigation/Dockerfile
+    image: *builder_image
+    dockerfile: *builder_dockerfile
     recipe_revision: driver-v2
     packages:
       inspection_interfaces: inspection_interfaces
@@ -74,8 +74,8 @@ components:
   navigation:
     deb_name: control-navigation
     prefix: /opt/inspection/navigation
-    image: inspection-control-builder:jazzy-{architecture}
-    dockerfile: navigation/Dockerfile
+    image: *builder_image
+    dockerfile: *builder_dockerfile
     recipe_revision: navigation-v2
     packages:
       faster_lio: faster_slam
@@ -105,8 +105,8 @@ components:
   task:
     deb_name: control-task
     prefix: /opt/inspection/task
-    image: inspection-task-builder:jazzy-{architecture}
-    dockerfile: navigation/Dockerfile.task
+    image: *builder_image
+    dockerfile: *builder_dockerfile
     recipe_revision: task-v1
     packages:
       alarm_manager: alarm_manager

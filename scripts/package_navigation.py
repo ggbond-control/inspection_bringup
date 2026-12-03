@@ -721,6 +721,8 @@ def assemble(work, version, manifest):
         except (ValueError, IndexError):
             reusable = False
         if reusable:
+            if (work / 'stage').is_dir():
+                shutil.rmtree(work / 'stage')
             print(f'[cache] Artifact: reused; existing deb verified: {deb}', flush=True)
             return 'Reused (deb checksum verified)'
     manifest['artifact_input_sha256'] = artifact_key
@@ -829,6 +831,7 @@ def assemble(work, version, manifest):
     run(['dpkg-deb', '--root-owner-group', '-Zxz', '-z3', '--build', stage, deb])
     write(dist / (deb.name + '.sha256'), digest(deb) + '  ' + deb.name + '\n')
     write(dist / (deb.name + '.manifest.json'), json.dumps(manifest, indent=2) + '\n')
+    shutil.rmtree(stage)
     print(f'[done] {deb}', flush=True)
     return 'Packaged'
 
@@ -1276,6 +1279,7 @@ def build_components(args):
 def build_components_sequential(args):
     components = COMPONENTS if args.component == 'all' else (args.component,)
     driver_deb = args.driver_deb
+    rebuilt_images = set()
     for component in components:
         configure_component(component)
         current = copy.copy(args)
@@ -1283,6 +1287,8 @@ def build_components_sequential(args):
         current.version = getattr(args, component + '_version') or args.version
         current.tag = getattr(args, component + '_tag') or args.tag
         current.driver_deb = driver_deb
+        image_template = COMPONENT_CONFIG[component]['image']
+        current.rebuild_image = args.rebuild_image and image_template not in rebuilt_images
         if args.select:
             current.select = [n for n in args.select if n in SOURCES or
                               (component == 'driver' and n in EMBEDDED_SOURCES)]
@@ -1291,6 +1297,7 @@ def build_components_sequential(args):
             elif not current.select:
                 current.package_only = True
         artifact = build_component(current)
+        rebuilt_images.add(image_template)
         if component == 'driver':
             driver_deb = artifact
 

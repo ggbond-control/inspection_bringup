@@ -82,8 +82,7 @@ bash scripts/package.sh --component cooperation --version 0.3.11 --tag v0.3.11 \
 ```
 
 The output is under `~/.cache/inspection-navigation-deb/<architecture>/cooperation/dist/`.
-Its independent image is `inspection-cooperation-builder:jazzy-<architecture>`,
-built from `navigation/Dockerfile.cooperation`. Install driver and cooperation
+It uses the shared release builder. Install driver and cooperation
 with `sudo apt install /absolute/path/control-driver_*.deb /absolute/path/control-cooperation_*.deb`.
 Source ROS, driver, then `/opt/inspection/cooperation/local_setup.bash` for manual
 `ros2` commands. The driver compatibility dependency uses the existing version
@@ -320,12 +319,18 @@ Actual environment changes automatically rebuild only the affected component's
 ROS/native objects while retaining repositories, source snapshots and other
 component caches. Unknown legacy environments are rebuilt conservatively; a
 recorded object-environment stamp allows interrupted rebuilds to resume.
-Driver/navigation use `inspection-control-builder:jazzy-<architecture>`; task uses
-the independent `inspection-task-builder:jazzy-<architecture>` and
-`navigation/Dockerfile.task`. Component rule revisions are recorded separately;
-cooperation has its own `inspection-cooperation-builder:jazzy-<architecture>`
-and `navigation/Dockerfile.cooperation`.
-adding task does not change the driver/navigation image or delete their caches.
+All components use `inspection-release-builder:jazzy-<architecture>`, built from
+`navigation/Dockerfile`. Each component runs in its own container with its own
+cache and install prefix. `--rebuild-image` rebuilds the shared image once per
+invocation. The first build with the shared image refreshes compiled objects
+when the cached toolchain environment differs.
+
+Successful packaging removes the component's temporary `stage/` directory.
+Failed packaging leaves the stage available for inspection. Keep `build/`,
+`install/`, source caches and build manifests for incremental builds. After
+verifying the shared image, the old `inspection-control-builder`,
+`inspection-task-builder`, and `inspection-cooperation-builder` tags can be
+removed with `docker image rm` for the architectures being migrated.
 When introducing these revision identifiers into an older cache, omit `--select`
 once; existing build objects remain reusable. Future changes must bump only the
 affected component's `recipe_revision` in `packages.yaml`. Component configuration
@@ -385,7 +390,7 @@ sensor_gimbal source. Enabled features are recorded in the artifact manifest.
 Matching SDK runtime libraries are bundled; the acoustic SDK is also bundled for
 the target architecture. User/device configuration and service activation remain
 external. Packaged systemd templates are resources, not enabled system services.
-The task image includes `nlohmann-json3-dev` for `find_package(nlohmann_json)`.
+The shared image includes `nlohmann-json3-dev` for `find_package(nlohmann_json)`.
 This is a header-only build dependency, so the runtime deb does not require its
 development package. After updating the Dockerfile, use `--rebuild-image` to
 install new build dependencies; an existing cached image is not rebuilt automatically.

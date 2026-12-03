@@ -158,10 +158,13 @@ class Packaging(unittest.TestCase):
             deb = self.make_driver_deb(root)
             prefix = root / 'install'
             with patch.object(release, 'PREFIX', prefix):
+                self.assertFalse((root / 'stage').exists())
+                release.write(root / 'stage/residue', '')
                 modified = deb.stat().st_mtime_ns
                 self.assertEqual(release.assemble(root, '0.3.5', {'architecture': 'amd64'}),
                                  'Reused (deb checksum verified)')
                 self.assertEqual(deb.stat().st_mtime_ns, modified)
+                self.assertFalse((root / 'stage').exists())
                 self.assertEqual(release.assemble(root, '0.3.5-1', {'architecture': 'amd64'}), 'Packaged')
                 deb.write_bytes(b'damaged archive')
                 self.assertEqual(release.assemble(root, '0.3.5', {'architecture': 'amd64'}), 'Packaged')
@@ -396,7 +399,7 @@ class Packaging(unittest.TestCase):
         argv = ['pack', '--driver-version', '0.3.5', '--navigation-version', '0.4.2',
                 '--driver-tag', 'v0.3.5', '--navigation-tag', 'v0.4.2',
                 '--task-version', '0.2.0', '--task-tag', 'v0.2.0',
-                '--cooperation-version', '0.1.0', '--cooperation-tag', 'v0.1.0']
+                '--cooperation-version', '0.1.0', '--cooperation-tag', 'v0.1.0', '--rebuild-image']
         calls = []
         def build(args):
             calls.append(copy_args := dict(vars(args)))
@@ -408,6 +411,7 @@ class Packaging(unittest.TestCase):
         self.assertEqual(calls[1]['driver_deb'], Path('/tmp/control-driver.deb'))
         self.assertEqual(calls[2]['driver_deb'], Path('/tmp/control-driver.deb'))
         self.assertEqual(calls[3]['driver_deb'], Path('/tmp/control-driver.deb'))
+        self.assertEqual([v['rebuild_image'] for v in calls], [True, False, False, False])
 
     def test_task_dispatch_is_isolated_and_uses_driver_only(self):
         argv = ['pack', '--component', 'task', '--version', '0.3.11', '--tag', 'v0.3.11',
@@ -418,19 +422,17 @@ class Packaging(unittest.TestCase):
         self.assertEqual(release.PREFIX, Path('/opt/inspection/task'))
         self.assertEqual(set(release.SOURCES), set(release.TASK_SOURCES))
         self.assertFalse(release.NATIVE)
-        self.assertEqual(release.builder_image('arm64'), 'inspection-task-builder:jazzy-arm64')
+        self.assertEqual(release.builder_image('arm64'), 'inspection-release-builder:jazzy-arm64')
         self.assertNotIn('inspection_interfaces', release.SOURCES)
         self.assertNotIn('inspection_bringup', release.SOURCES)
 
-    def test_component_recipe_and_image_isolation(self):
+    def test_component_recipes_are_independent_and_share_builder_image(self):
         records = {}
         for component in release.COMPONENTS:
             release.configure_component(component)
             records[component] = (release.recipe_id(), release.builder_image('amd64'))
         self.assertEqual(len({v[0] for v in records.values()}), 4)
-        self.assertEqual(records['driver'][1], records['navigation'][1])
-        self.assertNotEqual(records['task'][1], records['driver'][1])
-        self.assertNotIn(records['cooperation'][1], [records['driver'][1], records['task'][1]])
+        self.assertEqual({v[1] for v in records.values()}, {'inspection-release-builder:jazzy-amd64'})
 
     def test_cooperation_dispatch_selection_and_runtime_adaptations(self):
         argv = ['pack', '--component', 'cooperation', '--version', '0.3.11', '--tag', 'v0.3.11',
@@ -703,7 +705,7 @@ class Packaging(unittest.TestCase):
                 release.main()
                 command = run.call_args.args[0]
                 self.assertIn('linux/arm64', command)
-                self.assertIn('inspection-control-builder:jazzy-arm64', command)
+                self.assertIn('inspection-release-builder:jazzy-arm64', command)
                 self.assertIn('--package-only', command)
                 auth.assert_not_called()
                 run.reset_mock()
