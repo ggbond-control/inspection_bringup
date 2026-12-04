@@ -19,6 +19,10 @@ def device_status(config):
             not isinstance(item, str) or not item.strip() or item != item.strip()
             for item in capabilities):
         raise ValueError('device_status.capabilities must be an array of nonempty capability strings')
+    if status.setdefault('body_size', 'large') not in ('small', 'medium', 'large'):
+        raise ValueError('device_status.body_size must be small, medium or large')
+    if type(status.setdefault('climb_stairs', False)) is not bool:
+        raise ValueError('device_status.climb_stairs must be boolean')
     speed = status.setdefault('nominal_speed_mps', 1.0)
     if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not math.isfinite(speed) or speed <= 0:
         raise ValueError('device_status.nominal_speed_mps must be positive and finite')

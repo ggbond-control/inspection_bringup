@@ -749,3 +749,9 @@ python3 test/service_shutdown_test.py
 设为 `true` 后，TaskHub 对正在巡检中的 planner 避障开始事件异步抓拍一张可见光照片，
 随障碍文字记录存入现有端侧巡检报告；关闭时仍记录文字。启动时读取，修改后需重启。
 需启用现有云台拍照节点、巡检报告及照片落盘；不改变导航行为或自动转向云台。
+
+## 协同通行属性
+
+`system.device_status` 的 `body_size`（small／medium／large，默认large）和 `climb_stairs`（布尔，默认false）与 `nominal_speed_mps` 并列。使用设备实际属性，非法值会在配置加载时拒绝。两项属性进入同一设备描述快照和协同心跳；`capabilities` 继续描述已有传感器能力。不从设备型号、地图名称或地图切换自动推断爬楼属性。
+
+半分布式planner可读取地图包可选map_regions.json中的体型／楼梯区域；当前仅约束协同规划，不改变真实导航算法或接口。窄路corridors仍复用原TaskHub暂停／恢复。地图编辑、格式与缺省行为见 `map_traffic_editor/README.md`。
