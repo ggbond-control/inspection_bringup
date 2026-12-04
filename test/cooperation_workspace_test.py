@@ -393,7 +393,7 @@ class CooperationWorkspace(unittest.TestCase):
                 if len(recorded) == 2:
                     self.assertGreaterEqual(recorded[1][1] - recorded[0][1], 3.0)
 
-    def test_build_selects_managed_packages_in_new_root_with_clean_underlay(self):
+    def test_builder_uses_clean_underlay_and_reuses_install_for_selected_packages(self):
         # Actual ROS underlay and minimal installed interfaces; fake colcon only.
         prefix = self.task / 'install/inspection_interfaces'
         index = prefix / 'share/ament_index/resource_index/packages'
@@ -405,12 +405,18 @@ class CooperationWorkspace(unittest.TestCase):
         log = self.root / 'build.json'
         builder = bin_dir / 'colcon'
         builder.write_text('#!/usr/bin/python3\nimport os, json, sys\nfrom pathlib import Path\n'
+                           'if "list" in sys.argv:\n'
+                           '    paths = sys.argv[sys.argv.index("--base-paths") + 1:sys.argv.index("--names-only")]\n'
+                           '    for path in paths:\n'
+                           '        print((Path(path) / "test_package_name").read_text().strip())\n'
+                           '    sys.exit(0)\n'
                            f'Path({str(log)!r}).write_text(json.dumps(dict(args=sys.argv[1:], cwd=os.getcwd(), ament=os.environ.get("AMENT_PREFIX_PATH"), py=os.environ.get("PYTHONPATH"))))\n')
         builder.chmod(0o755)
         env = dict(self.env, PATH=str(bin_dir) + ':' + os.environ['PATH'], PYTHONPATH='/stale/cooperation', AMENT_PREFIX_PATH='/stale/task')
-        result = subprocess.run(['bash', str(ROOT / 'scripts/build_cooperation.sh'), '--build-only', '--no-branch-check',
-                                 '--workspace-root', str(self.coop), '--task-workspace', str(self.task), '-j2'],
-                                env=env, capture_output=True, text=True)
+        entrypoint = ['bash', str(ROOT / 'scripts/build_cooperation.sh'),
+                      '--workspace-root', str(self.coop), '--task-workspace', str(self.task), '-j2']
+        result = subprocess.run([*entrypoint, '--build-only', '--no-branch-check'], env=env,
+                                capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         command = json.loads(log.read_text())
         self.assertEqual(command['cwd'], str(self.coop))
@@ -419,7 +425,41 @@ class CooperationWorkspace(unittest.TestCase):
         self.assertNotIn('/stale', command['ament'])
         self.assertNotIn('/stale', command['py'])
         self.assertIn('-DCMAKE_BUILD_TYPE=Release', command['args'])
+        self.assertIn('-DBUILD_TESTING=OFF', command['args'])
         self.assertFalse((self.coop / 'src/build').exists())
+
+        source = self.coop / 'src/swarm_protocol'
+        source.mkdir()
+        (source / 'test_package_name').write_text('protocol_package\n')
+        own_install = self.coop / 'install'
+        own_install.mkdir()
+        (own_install / 'local_setup.bash').write_text(
+            'export AMENT_PREFIX_PATH=' + shlex.quote(str(own_install)) + ':"$AMENT_PREFIX_PATH"\n')
+        log.unlink()
+        for mode in ('--plan', '--check'):
+            with self.subTest(mode=mode):
+                result = subprocess.run([*entrypoint, '--select', 'protocol_package', mode], env=env,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('--packages-select protocol_package', result.stdout)
+                self.assertFalse(log.exists())
+        for options, message in ((['--select', 'swarm_protocol'], 'not found'),
+                                 (['--select', 'protocol_package', '--checkout', 'main'], 'cannot fetch or update')):
+            with self.subTest(options=options):
+                result = subprocess.run([*entrypoint, *options], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(log.exists())
+
+        result = subprocess.run([*entrypoint, '--select', 'protocol_package', '--select=protocol_package'],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        command = json.loads(log.read_text())
+        self.assertEqual(command['args'][:5], ['build', '--base-paths', str(source),
+                                              '--packages-select', 'protocol_package'])
+        self.assertEqual(command['args'].count('protocol_package'), 1)
+        self.assertIn('-DBUILD_TESTING=OFF', command['args'])
+        self.assertEqual(command['ament'], f'{own_install}:{prefix}')
 
 
 if __name__ == '__main__':

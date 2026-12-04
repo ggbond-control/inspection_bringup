@@ -526,6 +526,7 @@ if ! MAKEFLAGS="-j${BUILD_JOBS}" CMAKE_BUILD_PARALLEL_LEVEL="${BUILD_JOBS}" colc
     --cmake-args \
       -Wno-dev \
       -DCMAKE_BUILD_TYPE=Release \
+      -DBUILD_TESTING=OFF \
       --no-warn-unused-cli \
       -DPython3_EXECUTABLE=/usr/bin/python3 \
       -DPYTHON_EXECUTABLE=/usr/bin/python3 \

@@ -190,6 +190,7 @@ elif name == 'ros2':
             self.assertNotIn('--parallel-workers', arguments)
             self.assertIn('--cmake-force-configure', arguments)
             self.assertIn('-DCMAKE_BUILD_TYPE=Release', arguments)
+            self.assertIn('-DBUILD_TESTING=OFF', arguments)
             self.assertEqual(command['makeflags'], f'-j{jobs}')
             self.assertEqual(command['parallel'], str(jobs))
         if script == SCRIPTS[1]:
@@ -421,6 +422,7 @@ elif name == 'ros2':
         start = args.index('--packages-select') + 1
         end = args.index('--symlink-install')
         self.assertEqual(args[start:end], ['inspection_task_hub', 'alarm_manager'])
+        self.assertIn('-DBUILD_TESTING=OFF', args)
 
     def test_inspection_select_rejects_invalid_and_conflicting_options(self):
         for options in [['--select'], ['--select='], ['--select', '../inspection_task_hub'],

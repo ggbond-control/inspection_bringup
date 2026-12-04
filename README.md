@@ -328,8 +328,20 @@ It reuses the existing repository helper and supports the same update options as
 `build_inspection.sh`, including
 `--fetch-only`, `--build-only`, `--check-updates`, `--update-only`, `--checkout`, `--prune-branches`,
 `--repo`, `--repos-file` and `--rosdep`. Existing repositories are not updated automatically.
-The planner always builds with `-DCMAKE_BUILD_TYPE=Release`; `-j4` sets build
+The builder uses Release mode and `-DBUILD_TESTING=OFF`. Use `-j4` to set build
 parallelism. Commit/push the renamed repositories before fetching on devices.
+Pass a positional package name to build it and its workspace dependencies. Use
+`--select` to build only the named ROS packages from the `.repos` manifest and
+reuse dependencies from the existing cooperation install. Repeat `--select` to
+add more packages. Use `--plan` to preview the command or `--check` to validate
+package discovery, build tools, and the task_ws interface underlay.
+
+```bash
+src/inspection_bringup/scripts/build_cooperation.sh --select swarm_protocol swarm_consensus -j4
+src/inspection_bringup/scripts/build_cooperation.sh --select coordination_robot_planner --check
+src/inspection_bringup/scripts/build_cooperation.sh --checkout main --repo coordination_robot_planner --update-only
+```
+
 Use `--workspace-root` and `--task-workspace` for nonstandard locations. Build
 outputs are always under the destination workspace, never under `src`.
 The cooperation builder sources ROS and task_ws's `local_setup.bash`, without

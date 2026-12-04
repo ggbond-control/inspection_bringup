@@ -1,12 +1,34 @@
+# D1_MAX turn_feasible profile.
+# Lateral capability: |vx| > 1.0 -> vy unavailable;
+# |vx| <= 1.0 -> maximum |vy| is 0.5 m/s.
 /**:
   ros__parameters:
+    tracking_mode: "turn_feasible"
+    # Planner ranking and follower tracking must use the same preview horizon.
+    turn_path_preview_time: 0.7
+    turn_path_min_preview: 0.5
+    maxLookaheadDis: 2.0
+    turn_forward_speed_samples: [0.0]
+    turn_lateral_speed_samples: [0.5]
+    turn_lateral_zero_above_speed: 1.0
+    # High-gear physical yaw bands; conservative for medium/slow gear.
+    # Keep maxSpeed <= the selected bridge gear's forward limit.
+    turn_yaw_forward_speed_samples: [0.0, 1.0, 2.0]
+    turn_yaw_rate_samples: [1.5, 1.0, 0.5]
+    # Confirmed stair gait replaces the normal speed-dependent capability tables.
+    # Independent body-axis limits; a lower motion-profile/task cap still applies.
+    turn_stair_enabled: true
+    turn_stair_gaits: [6, 7, 8, 36]
+    turn_stair_max_forward_speed: 1.0  # m/s, symmetric forward/backward
+    turn_stair_max_lateral_speed: 0.0  # m/s, symmetric left/right
+    turn_stair_max_yaw_rate: 1.0       # rad/s, symmetric left/right
     # D1M baseline: verify these values against the deployed sensor and bridge.
     sensorOffsetX: 0.0  # 传感器相对车体 X 方向偏移（m）
     sensorOffsetY: 0.0  # 传感器相对车体 Y 方向偏移（m）
     NavType: 0  # 0: 全局路径导航；1: UWB目标；旧RC模式2已移除
     odomMaxAge: 0.5  # 启用时间戳检查时允许的最大消息年龄（s）
     odomTimeout: 0.5  # 有效里程计最大接收间隔（s）
-    odomTimestampCheckEn: false  # 是否按 header.stamp 检查里程计年龄；关闭后仍检查超时和乱序
+    odomTimestampCheckEn: true  # 是否按 header.stamp 检查里程计年龄；关闭后仍检查超时和乱序
 
     initialModel: "offroad"  # 启动时使用的运动模型名称
     flat:
@@ -32,6 +54,7 @@
 
 localPlanner:
   ros__parameters:
+    tracking_mode: "turn_feasible"
     localPlannerFreq: 20.0  # 局部规划主循环频率（Hz）
     vehicleLength: 1.0  # 机器人车体长度（m）
     vehicleWidth: 0.47  # 机器人车体宽度（m）
@@ -99,7 +122,10 @@ localPlanner:
 
 pathFollower:
   ros__parameters:
-    tracking_mode: "turn_preferred"  # omni: 原有全向跟踪；turn_preferred: 普通纠偏优先使用航向
+    tracking_mode: "turn_feasible"
+    turn_curvature_deadband: 0.03  # 轻微曲率宽容区（1/m）；到0.06恢复原弯道减速，物理转向约束不放宽
+    turn_path_response_delay: 0.35
+    turn_path_braking_decel: 1.0
     turn_lateral_weight: 0.5  # 普通路径纠偏的横向权重；侧向绕障和终点自动恢复 omni
     turn_tangent_angle_limit_deg: 60.0  # 路径切线相对车头超过此角度时保留完整横移
     turn_correction_angle_limit_deg: 30.0  # 普通纠偏角过大时恢复 omni，保留避障横移
@@ -118,7 +144,6 @@ pathFollower:
     twoWayDrive: false  # 是否允许根据目标方向前后向行驶
     lookaheadTime: 2.5  # 按当前速度计算动态前视距离的时间（s）
     minLookaheadDis: 0.1  # 动态前视距离下限（m）
-    maxLookaheadDis: 2.0  # 动态前视距离上限（m）
     curvatureDecelGain: 3.5  # 曲率导致前向减速的增益
     lateralGain: 1.4  # 横向误差到横向速度的比例增益
     yawRateDecelRatio: 0.2  # 大偏航角速度时前向减速比例
