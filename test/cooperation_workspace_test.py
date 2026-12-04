@@ -219,11 +219,14 @@ class CooperationWorkspace(unittest.TestCase):
         output = Path(result.stdout.strip())
         self.addCleanup(shutil.rmtree, output)
         install.mkdir()
-        for name in ('bringup_config.py', 'cooperation.py', 'cooperation_workspace.py', 'check_cooperation.py'):
+        for name in ('bringup_config.py', 'cooperation.py', 'cooperation_workspace.py',
+                     'device_description.py', 'check_cooperation.py'):
             shutil.copy(ROOT / 'scripts' / name, install / name)
         command = ['python3', str(install / 'check_cooperation.py'), '--workspace', str(self.coop),
                    '--task-workspace', str(self.task)]
-        self.assertEqual(subprocess.run(command, env=self.env, capture_output=True).returncode, 1)
+        check = subprocess.run(command, env=self.env, capture_output=True, text=True)
+        self.assertEqual(check.returncode, 1, check.stderr)
+        self.assertIn('Cooperation disabled by device configuration.', check.stdout)
         wrapper = (output / 'wrappers/run_inspection_cooperation.sh').read_text()
         self.assertLess(wrapper.index('export INSPECTION_CONFIG_DIR='), wrapper.index('python3 '))
         self.assertLess(wrapper.index('python3 '), wrapper.index('source /opt/ros/'))
@@ -320,11 +323,18 @@ class CooperationWorkspace(unittest.TestCase):
             return [json.loads(row) for row in calls.read_text().splitlines()]
 
         run('install', 'cooperation')
+        check = subprocess.run([sys.executable, '-E', str(install / 'check_cooperation.py'), '--help'],
+                               env=env, capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0, check.stderr)
         cooperation_unit = unit_dir / 'inspection-cooperation.service'
         cooperation_wrapper = install / 'run_inspection_cooperation.sh'
         original = cooperation_unit.read_bytes(), cooperation_wrapper.read_bytes()
         invoked = run('install', 'system')
         self.assertEqual(invoked, [['daemon-reload']])
+        ready = subprocess.run([sys.executable, '-E', str(install / 'wait_for_system_ready.py'),
+                                '--task-hub-enabled', 'false'], env=env, capture_output=True, text=True)
+        self.assertEqual(ready.returncode, 0, ready.stderr)
+        self.assertIn('TaskHub disabled; skipping readiness check', ready.stdout)
         self.assertEqual(original, (cooperation_unit.read_bytes(), cooperation_wrapper.read_bytes()))
         invoked = run('uninstall', 'system')
         self.assertEqual(invoked, [['disable', '--now', 'inspection-system.service'], ['daemon-reload']])

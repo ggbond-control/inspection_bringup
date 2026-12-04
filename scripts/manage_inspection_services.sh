@@ -576,6 +576,7 @@ PY
 install_services() {
   local tmp_dir
   local target
+  local helper
   local -a target_list
 
   if [[ -n "${TARGET}" ]]; then
@@ -591,7 +592,7 @@ install_services() {
   render_files "${tmp_dir}"
   require_sudo
   sudo_run install -d -m 0755 "${INSTALL_DIR}"
-  for helper in bringup_config.py cooperation.py cooperation_workspace.py; do
+  for helper in bringup_config.py cooperation.py cooperation_workspace.py device_description.py; do
     sudo_run install -m 0644 "${SCRIPT_DIR}/${helper}" "${INSTALL_DIR}/${helper}"
   done
   for target in "${target_list[@]}"; do
