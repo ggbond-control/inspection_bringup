@@ -130,12 +130,13 @@ laser_mapping:
       position: [0.0, 0.0, 0.0]                 # 初始配准位置猜测 [x, y, z]，单位米
       yaw: 0.0                               # 初始配准 yaw 猜测，单位度
       method: "ICP"                            # 初始配准方法：ICP 或 Fusion
-      score_threshold: 0.5                     # 初始配准接受的最大 fitness score，所有型号统一
+      score_threshold: 0.3                     # 初始配准接受的最大 fitness score，所有型号统一
       scan_voxel_size: 0.3                     # 初始配准输入点云体素大小，单位米
       accumulate_frames: 1                     # 初始配准前累计的 LiDAR 帧数
       max_attempts: 3                          # 初始配准最大自动尝试次数，超过后等待重启服务
       ICP:
-        max_correspondence_distance: 1.0       # ICP 最大对应点距离，单位米
+        max_correspondence_distance: 1.0       # ICP 配对和内点评分的距离门槛，单位米
+        min_inlier_ratio: 0.60                 # ICP 验收的最低内点比例，范围 [0, 1]
         maximum_iterations: 100                 # ICP 最大迭代次数
         transformation_epsilon: 1e-6            # ICP 位姿变换收敛阈值
         euclidean_fitness_epsilon: 1e-6         # ICP fitness 收敛阈值
