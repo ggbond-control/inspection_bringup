@@ -225,11 +225,6 @@ task_hub:
   algorithm_media_upload_service: "/platform/media/upload"
   algorithm_capture_timeout_seconds: 20.0
   algorithm_media_upload_timeout_seconds: 30.0
-  algorithm_recheck_enabled: true  # 是否启用大模型失败后的板端补测
-  algorithm_recheck_upload_timeout_seconds: 10.0  # 重新发布原图的超时
-  algorithm_recheck_result_timeout_seconds: 30.0  # 单次补测等待算法回包的超时
-  algorithm_recheck_initial_delay_seconds: 5.0  # 首次补测的等待时间
-  algorithm_recheck_max_delay_seconds: 30.0  # 连续失败时的退避间隔上限
   algorithm_callback_url: "http://47.99.202.196:20756/api/v1/algorithm/result"
   algorithm_callback_port: 8081
   algorithm_http_timeout_seconds: 10

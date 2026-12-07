@@ -586,26 +586,6 @@ def launch_setup(context, *, include_cooperation=True):
             config_value(config, "task_hub", "algorithm_media_upload_timeout_seconds", 30.0),
             value_type=float,
         ),
-        "algorithm_recheck_enabled": ParameterValue(
-            config_value(config, "task_hub", "algorithm_recheck_enabled", True),
-            value_type=bool,
-        ),
-        "algorithm_recheck_upload_timeout_seconds": ParameterValue(
-            config_value(config, "task_hub", "algorithm_recheck_upload_timeout_seconds", 10.0),
-            value_type=float,
-        ),
-        "algorithm_recheck_result_timeout_seconds": ParameterValue(
-            config_value(config, "task_hub", "algorithm_recheck_result_timeout_seconds", 30.0),
-            value_type=float,
-        ),
-        "algorithm_recheck_initial_delay_seconds": ParameterValue(
-            config_value(config, "task_hub", "algorithm_recheck_initial_delay_seconds", 5.0),
-            value_type=float,
-        ),
-        "algorithm_recheck_max_delay_seconds": ParameterValue(
-            config_value(config, "task_hub", "algorithm_recheck_max_delay_seconds", 30.0),
-            value_type=float,
-        ),
         "acoustic_start_service_name": str(config_value(
             config, "task_hub", "acoustic_start_service_name", "/monitor/acoustic/start"
         )),
