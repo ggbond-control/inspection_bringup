@@ -57,6 +57,8 @@ device_status:
   Battery_RC: 22.4
   Battery_RC_unit: Ah
   capabilities: [device]
+  body_size: large
+  climb_stairs: false
   nominal_speed_mps: 1.0
   subDevices: []
 

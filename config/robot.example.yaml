@@ -20,6 +20,8 @@ robot_id: D1M-A
 #     Battery_RC: 22.4            # Example only: use this device's actual rating.
 #     Battery_RC_unit: Ah        # Ah | Wh; set both battery fields null if unknown.
 #     nominal_speed_mps: 1.0
+#     body_size: large           # small | medium | large; use the actual robot size.
+#     climb_stairs: false        # Physical stair traversal property, not a sensor capability.
 #     capabilities: [device, visible_camera, thermal_camera]  # Example: gimbal-only device.
 #     subDevices:
 #       - identifier: gimbal

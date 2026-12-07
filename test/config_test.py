@@ -290,7 +290,7 @@ class Configuration(unittest.TestCase):
         self.assertNotIn('sn', config['device_status'])
 
     def test_device_description_validates_even_without_cooperation(self):
-        invalid = [None, [], {'capabilities': 'gas'}, {'capabilities': [' gas']},
+        invalid = [None, [], {'body_size': 'M'}, {'climb_stairs': 'true'}, {'climb_stairs': 1}, {'capabilities': 'gas'}, {'capabilities': [' gas']},
                    {'nominal_speed_mps': False}, {'nominal_speed_mps': float('inf')},
                    {'Battery_RC': 0}, {'Battery_RC_unit': 'watts'},
                    {'Battery_RC': True}, {'sn': 'duplicate'},
