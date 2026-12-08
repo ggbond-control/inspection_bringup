@@ -32,18 +32,19 @@ class Packaging(unittest.TestCase):
                 with self.subTest(exists=exists), \
                         patch.object(release.subprocess, 'run', return_value=(
                             found if exists else subprocess.CompletedProcess([], 1, ''))), \
-                        patch.object(release, 'output', return_value=''), \
+                        patch.object(release, 'output', side_effect=['', 'null']), \
                         patch.object(release, 'run', return_value=found) as run:
                     release.upload_release('v0.3.17', [deb])
-                    self.assertEqual(run.call_count, 1 if exists else 3)
+                    self.assertEqual(run.call_count, 2 if exists else 4)
                     if not exists:
                         create = run.call_args_list[0].args[0]
                         self.assertEqual(create[:4], ['gh', 'release', 'create', 'v0.3.17'])
                         self.assertIn('--draft', create)
                         self.assertIn('--verify-tag', create)
-                    self.assertEqual(run.call_args.args[0],
+                    self.assertEqual(run.call_args_list[-2].args[0],
                                      ['gh', 'release', 'upload', 'v0.3.17', '--repo',
                                       'ggbond-control/inspection_bringup', '--clobber', deb])
+                    self.assertIn(f'### {deb.name}', json.loads(run.call_args.kwargs['input'])['body'])
             deb.write_bytes(b'invalid checksum')
             with patch.object(release.subprocess, 'run') as run:
                 with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
@@ -58,20 +59,47 @@ class Packaging(unittest.TestCase):
             for deb in (matching, changed):
                 deb.write_bytes(b'new deb content')
                 deb.with_name(deb.name + '.sha256').write_text(f'{release.digest(deb)}  {deb.name}\n')
+                deb.with_name(deb.name + '.manifest.json').write_text('{}')
             found = subprocess.CompletedProcess([], 0,
                 'https://api.github.com/repos/ggbond-control/inspection_bringup/releases/17\n')
             assets = [
                 dict(name=matching.name, state='uploaded', digest='sha256:' + release.digest(matching)),
                 dict(name=changed.name, state='uploaded', digest='sha256:' + '0' * 64),
             ]
+            listing = '\n'.join(map(json.dumps, assets))
             with patch.object(release.subprocess, 'run', return_value=found), \
-                    patch.object(release, 'output', return_value='\n'.join(map(json.dumps, assets))) as output, \
+                    patch.object(release, 'output', side_effect=[listing, '"Manual notes"']) as output, \
+                    patch.object(release, 'run') as run:
+                release.upload_release('v0.3.17', [matching])
+                run.assert_called_once()
+                self.assertIn('PATCH', run.call_args.args[0])
+                body = json.loads(run.call_args.kwargs['input'])['body']
+                self.assertTrue(body.startswith('Manual notes\n\n'))
+                self.assertIn(matching.name, body)
+                self.assertIn(found.stdout.strip() + '/assets?per_page=100', output.call_args_list[0].args[0])
+            with patch.object(release.subprocess, 'run', return_value=found), \
+                    patch.object(release, 'output', side_effect=[listing, json.dumps(body)] * 2), \
                     patch.object(release, 'run') as run:
                 release.upload_release('v0.3.17', [matching])
                 run.assert_not_called()
                 release.upload_release('v0.3.17', [matching, changed])
-                self.assertEqual(run.call_args.args[0][-2:], ['--clobber', changed])
-                self.assertIn(found.stdout.strip() + '/assets?per_page=100', output.call_args.args[0])
+                self.assertEqual(run.call_args_list[0].args[0][-2:], ['--clobber', changed])
+
+    def test_release_summary_merges_architectures_and_replaces_matching_entry(self):
+        amd = 'control-driver_0.3.17_amd64.deb'
+        arm = 'control-driver_0.3.17_arm64.deb'
+        notes = '维护者说明\n\n- 修复导航\n'
+        body = release.merge_release_summary(notes, {amd: 'Original AMD64'})
+        body += '\n\nManual footer\n'
+        updated = release.merge_release_summary(body, {arm: 'New ARM64'})
+        updated = release.merge_release_summary(updated, {amd: 'Updated AMD64'})
+        self.assertTrue(updated.startswith(notes))
+        self.assertTrue(updated.endswith('\n\nManual footer\n'))
+        self.assertIn('New ARM64', updated)
+        self.assertIn('Updated AMD64', updated)
+        self.assertNotIn('Original AMD64', updated)
+        self.assertEqual(updated.count('## Build Summary'), 1)
+        self.assertEqual(updated, release.merge_release_summary(updated, {amd: 'Updated AMD64'}))
 
     def test_source_token_from_environment_skips_prompt(self):
         with patch.dict(os.environ, {'PACKAGE_TOKEN': 'source-test-token',

@@ -8,6 +8,7 @@ from contextlib import contextmanager, ExitStack, nullcontext
 import fcntl
 import getpass
 import hashlib
+import html
 import inspect
 import json
 import os
@@ -1376,6 +1377,51 @@ def package_cache_root(args, architecture):
     return (args.work_dir or Path.home() / '.cache/inspection-navigation-deb' / architecture).expanduser().resolve()
 
 
+def release_summary_entry(deb):
+    manifest = json.loads(deb.with_name(deb.name + '.manifest.json').read_text())
+
+    def cell(value):
+        return html.escape(str(value)).replace('|', '&#124;').replace('`', '&#96;').replace('\n', ' ')
+
+    lines = [f'### {cell(deb.name)}', '', '| Package | Source Ref | Commit |',
+             '| --- | --- | --- |']
+    for section in ('packages', 'native'):
+        for name, revision in sorted(manifest.get(section, {}).items()):
+            ref = revision.get('tag') or revision.get('branch') or '-'
+            commit = (revision.get('commit') or '-')[:6]
+            lines.append(f'| {cell(name)} | {cell(ref)} | {cell(commit)} |')
+    if len(lines) == 4:
+        lines = lines[:1]
+    return '\n'.join(lines)
+
+
+def merge_release_summary(body, entries):
+    start = '<!-- inspection-build-summary:start -->'
+    end = '<!-- inspection-build-summary:end -->'
+    if start not in body and end not in body:
+        prefix = body + ('\n\n' if body else '')
+        suffix = ''
+        summary = '\n## Build Summary\n'
+    else:
+        prefix, separator, rest = body.partition(start)
+        summary, closing, suffix = rest.partition(end)
+        if not separator or not closing or body.count(start) != 1 or body.count(end) != 1:
+            raise ValueError('Invalid Build Summary markers in GitHub Release notes')
+    for name, entry in sorted(entries.items()):
+        entry_start = f'<!-- inspection-deb:{name}:start -->'
+        entry_end = f'<!-- inspection-deb:{name}:end -->'
+        block = f'{entry_start}\n{entry}\n{entry_end}'
+        if entry_start not in summary and entry_end not in summary:
+            summary += f'\n{block}\n'
+            continue
+        before, opening, rest = summary.partition(entry_start)
+        _, closing, after = rest.partition(entry_end)
+        if not opening or not closing or summary.count(entry_start) != 1 or summary.count(entry_end) != 1:
+            raise ValueError(f'Invalid Build Summary entry for {name}')
+        summary = before + block + after
+    return prefix + start + summary + end + suffix
+
+
 def upload_release(tag, artifacts):
     repo = 'ggbond-control/inspection_bringup'
     local_digests = {}
@@ -1389,6 +1435,7 @@ def upload_release(tag, artifacts):
         if checksum.read_text().strip() != f'{digest}  {deb.name}':
             raise ValueError(f'release checksum mismatch: {deb}')
         local_digests[deb] = 'sha256:' + digest
+    entries = {deb.name: release_summary_entry(deb) for deb in artifacts}
 
     view = ['gh', 'release', 'view', tag, '--repo', repo, '--json', 'apiUrl', '--jq', '.apiUrl']
     release = subprocess.run(view, capture_output=True, text=True)
@@ -1428,6 +1475,12 @@ def upload_release(tag, artifacts):
         raise ValueError('Release upload failed. Retry with --upload-only and the same versions and release tag.') from exc
     print(f'[release] Uploaded {len(pending)}, skipped {len(artifacts) - len(pending)} debs to {repo} ({tag})',
           flush=True)
+    body = json.loads(output(['gh', 'api', api_url, '--jq', '.body | @json'])) or ''
+    updated = merge_release_summary(body, entries)
+    if updated != body:
+        run(['gh', 'api', '--method', 'PATCH', api_url, '--input', '-', '--silent'],
+            input=json.dumps({'body': updated}), text=True)
+        print('[release] Updated Build Summary', flush=True)
 
 
 def build_components(args):

@@ -275,7 +275,13 @@ digest for the uploaded deb.
 
 The script skips an uploaded deb when its name and GitHub SHA256 digest both
 match the local file. It uploads new files and replaces same-name assets with
-a different or unavailable digest. Publish the draft after the expected debs
+a different or unavailable digest. Afterward it reads the current Release notes
+and merges a Build Summary from the local manifests. Each deb filename identifies
+one entry with source refs and short commits. Existing notes outside the generated
+section and entries for other debs are preserved. Rerunning `--upload-only` can
+update the notes even when the debs already match. Run separate architecture
+uploads in sequence because GitHub updates the Release notes as a single body.
+Publish the draft after the expected debs
 are present. Download the debs from the published Release. GitHub can reject
 replacement on an immutable release. After a partial failure, retry with
 `--upload-only` using the same component, version, cache and Release tag options.
