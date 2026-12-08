@@ -269,14 +269,17 @@ def resolve_revision(listing, requested):
 
 @contextmanager
 def github_access():
-    if not sys.stdin.isatty():
-        raise ValueError('run in an interactive terminal to enter the GitHub token securely')
-    token = getpass.getpass('GitHub read-only token (hidden): ').strip()
+    token = os.environ.get('PACKAGE_TOKEN', '').strip()
+    if not token:
+        if not sys.stdin.isatty():
+            raise ValueError('set PACKAGE_TOKEN or enter the GitHub token in an interactive terminal')
+        token = getpass.getpass('GitHub read-only token (hidden): ').strip()
     if not token or any(c.isspace() for c in token):
         raise ValueError('a nonempty GitHub token without whitespace is required')
     encoded = base64.b64encode(('x-access-token:' + token).encode()).decode()
     # Git consumes credentials only from this child environment, never argv/config.
-    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_CONFIG_')}
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith('GIT_CONFIG_') and k not in ('PACKAGE_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN')}
     env.update(GIT_CONFIG_COUNT='3', GIT_CONFIG_KEY_0='credential.helper',
                GIT_CONFIG_VALUE_0='', GIT_CONFIG_KEY_1='http.https://github.com/.extraheader',
                GIT_CONFIG_VALUE_1='Authorization: Basic ' + encoded,
@@ -1000,7 +1003,7 @@ def arguments():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--component', choices=(*COMPONENTS, 'all'), default='all')
     p.add_argument('--version', help='default Debian version for selected components')
-    p.add_argument('--tag', help='requested ggbond-control release tag, e.g. v0.3.5')
+    p.add_argument('--tag', help='source tag; defaults to v<component version> for X.Y.Z versions')
     for component in COMPONENTS:
         p.add_argument(f'--{component}-version', help='component version; overrides --version')
         p.add_argument(f'--{component}-tag', help='component source tag; overrides --tag')
@@ -1012,6 +1015,11 @@ def arguments():
     mode = p.add_mutually_exclusive_group()
     mode.add_argument('--select', nargs='+', choices=list(ALL_SOURCES) + list(EMBEDDED_SOURCES), help='rebuild selected packages and their consumers')
     mode.add_argument('--package-only', action='store_true', help='repackage last complete build, without compiling')
+    mode.add_argument('--upload-only', action='store_true', help='upload existing debs from dist without building')
+    p.add_argument('--upload', dest='upload_release', action='store_true',
+                   help='upload artifacts to GitHub after packaging')
+    p.add_argument('--upload-release', dest='upload_release', action='store_true', help=argparse.SUPPRESS)
+    p.add_argument('--release-tag', help='target GitHub release tag; defaults to v<Debian version>')
     p.add_argument('--rebuild-image', action='store_true', help='rebuild cached Docker build environment')
     p.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
     args = p.parse_args()
@@ -1019,25 +1027,46 @@ def arguments():
         p.error('--jobs must be positive')
     if args.inside and args.component == 'all':
         p.error('--inside requires a single component')
+    if args.inside and (args.upload_only or args.upload_release):
+        p.error('release uploads run on the host')
+    if args.upload_only and args.upload_release:
+        p.error('--upload and --upload-only cannot be combined')
+    if args.release_tag and not (args.upload_only or args.upload_release):
+        p.error('--release-tag requires --upload or --upload-only')
     components = COMPONENTS if args.component == 'all' else (args.component,)
+    tags = [args.tag, *(getattr(args, component + '_tag') for component in COMPONENTS)]
+    versions = set()
     for component in components:
         version = getattr(args, component + '_version') or args.version
         if not version or not re.fullmatch(r'[0-9][A-Za-z0-9.+~:-]*', version):
             p.error(f'valid --version or --{component}-version is required')
-        tag = getattr(args, component + '_tag') or args.tag
-        if not args.inside and not args.package_only and not tag:
-            p.error('--tag is required unless using --package-only (or use component-specific tags)')
-    tags = [args.tag, *(getattr(args, component + '_tag') for component in COMPONENTS)]
+        versions.add(version)
+        component_tag = component + '_tag'
+        if not (args.inside or args.package_only or args.upload_only or args.tag or getattr(args, component_tag)):
+            if version_tuple(version) is None:
+                p.error(f'--tag or --{component}-tag is required for source builds with version {version}')
+            setattr(args, component_tag, f'v{version}')
+    if args.upload_release or args.upload_only:
+        if not args.release_tag:
+            if len(versions) != 1:
+                p.error('--release-tag is required when uploading multiple Debian versions')
+            args.release_tag = f'v{next(iter(versions))}'
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]*', args.release_tag):
+            p.error('invalid --release-tag')
     for tag in tags:
         if tag and version_tuple(tag) is None:
             p.error('--tag must be a stable version such as v0.3.5 (or 0.3.5)')
     if args.package_only and any(tags):
         p.error('--package-only uses the previous source snapshot; omit --tag')
+    if args.upload_only and (any(tags) or args.rebuild_image or
+                             args.driver_min_version or args.driver_max_version):
+        p.error('--upload-only uses existing artifacts; omit source and build options')
     if args.package_only and (args.driver_min_version or args.driver_max_version):
         p.error('--package-only preserves cached driver compatibility bounds')
-    if args.driver_deb and (args.component not in COMPONENTS[1:] or args.package_only):
+    if args.driver_deb and (args.component not in COMPONENTS[1:] or args.package_only or args.upload_only):
         p.error('--driver-deb is only for non-driver component source builds')
-    if args.component in COMPONENTS[1:] and not args.package_only and not args.inside and not args.driver_deb:
+    if (args.component in COMPONENTS[1:] and not args.package_only and not args.upload_only
+            and not args.inside and not args.driver_deb):
         p.error(f'--component {args.component} requires --driver-deb')
     if args.select and args.component != 'all':
         allowed = DRIVER_PACKAGES if args.component == 'driver' else COMPONENT_CONFIG[args.component]['packages'].keys()
@@ -1217,7 +1246,7 @@ def build_component(args):
     architecture = host_architecture()
     image_name = builder_image(architecture)
     platform = f'linux/{architecture}'
-    work = (args.work_dir or Path.home() / '.cache/inspection-navigation-deb' / architecture).expanduser().resolve() / COMPONENT
+    work = package_cache_root(args, architecture) / COMPONENT
     work.mkdir(parents=True, exist_ok=True)
     with (work / '.lock').open('w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1318,6 +1347,20 @@ def main():
         configure_component(args.component)
         inside(args)
         return
+    if args.upload_only or args.upload_release:
+        if not shutil.which('gh'):
+            raise ValueError('GitHub CLI (gh) is required for release uploads')
+    if args.upload_only:
+        architecture = host_architecture()
+        root = package_cache_root(args, architecture)
+        components = COMPONENTS if args.component == 'all' else (args.component,)
+        artifacts = []
+        for component in components:
+            version = getattr(args, component + '_version') or args.version
+            name = COMPONENT_CONFIG[component]['deb_name']
+            artifacts.append(root / component / 'dist' / f'{name}_{version}_{architecture}.deb')
+        upload_release(args.release_tag, artifacts)
+        return
     with ExitStack() as stack:
         previous_session = GITHUB_SESSION
         GITHUB_SESSION = GitHubSession(stack)
@@ -1325,6 +1368,66 @@ def main():
             build_components(args)
         finally:
             GITHUB_SESSION = previous_session
+    if args.upload_release:
+        upload_release(args.release_tag, [item['artifact'] for item in args._summary])
+
+
+def package_cache_root(args, architecture):
+    return (args.work_dir or Path.home() / '.cache/inspection-navigation-deb' / architecture).expanduser().resolve()
+
+
+def upload_release(tag, artifacts):
+    repo = 'ggbond-control/inspection_bringup'
+    local_digests = {}
+    for deb in artifacts:
+        checksum = deb.with_name(deb.name + '.sha256')
+        for path in (deb, checksum):
+            if not path.is_file():
+                raise ValueError(f'local release file missing: {path}')
+        with deb.open('rb') as stream:
+            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+        if checksum.read_text().strip() != f'{digest}  {deb.name}':
+            raise ValueError(f'release checksum mismatch: {deb}')
+        local_digests[deb] = 'sha256:' + digest
+
+    view = ['gh', 'release', 'view', tag, '--repo', repo, '--json', 'apiUrl', '--jq', '.apiUrl']
+    release = subprocess.run(view, capture_output=True, text=True)
+    if release.returncode:
+        try:
+            run(['gh', 'release', 'create', tag, '--repo', repo, '--verify-tag',
+                 '--draft', '--title', f'Control {tag.removeprefix("v")}', '--notes', ''])
+        except subprocess.CalledProcessError:
+            # Another architecture may have created the release in the meantime.
+            release = subprocess.run(view, capture_output=True, text=True)
+            if release.returncode:
+                raise
+        else:
+            release = run(view, capture_output=True, text=True)
+    api_url = release.stdout.strip()
+    if not re.fullmatch(r'https://api\.github\.com/repos/ggbond-control/inspection_bringup/releases/[0-9]+',
+                        api_url, re.IGNORECASE):
+        raise ValueError('GitHub returned an invalid Release API URL')
+    # Older gh versions omit digests from release view, but gh api preserves them.
+    listing = output(['gh', 'api', '--paginate', api_url + '/assets?per_page=100',
+                      '--jq', '.[] | {name, digest, state} | @json'])
+    remote_digests = {}
+    for line in listing.splitlines():
+        asset = json.loads(line)
+        if asset['state'] == 'uploaded':
+            remote_digests[asset['name']] = asset.get('digest')
+    pending = []
+    for deb, digest in local_digests.items():
+        if remote_digests.get(deb.name) == digest:
+            print(f'[release] Skipped {deb.name}: SHA256 matches', flush=True)
+        else:
+            pending.append(deb)
+    try:
+        if pending:
+            run(['gh', 'release', 'upload', tag, '--repo', repo, '--clobber', *pending])
+    except subprocess.CalledProcessError as exc:
+        raise ValueError('Release upload failed. Retry with --upload-only and the same versions and release tag.') from exc
+    print(f'[release] Uploaded {len(pending)}, skipped {len(artifacts) - len(pending)} debs to {repo} ({tag})',
+          flush=True)
 
 
 def build_components(args):

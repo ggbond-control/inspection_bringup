@@ -18,6 +18,87 @@ SPEC.loader.exec_module(release)
 
 
 class Packaging(unittest.TestCase):
+    def test_release_upload_creates_draft_or_reuses_existing_release(self):
+        with tempfile.TemporaryDirectory() as temp:
+            deb = Path(temp) / 'control-driver_0.3.17_arm64.deb'
+            checksum = deb.with_name(deb.name + '.sha256')
+            manifest = deb.with_name(deb.name + '.manifest.json')
+            deb.write_bytes(b'deb content')
+            checksum.write_text(f'{release.digest(deb)}  {deb.name}\n')
+            manifest.write_text('{}')
+            found = subprocess.CompletedProcess([], 0,
+                'https://api.github.com/repos/ggbond-control/inspection_bringup/releases/17\n')
+            for exists in (False, True):
+                with self.subTest(exists=exists), \
+                        patch.object(release.subprocess, 'run', return_value=(
+                            found if exists else subprocess.CompletedProcess([], 1, ''))), \
+                        patch.object(release, 'output', return_value=''), \
+                        patch.object(release, 'run', return_value=found) as run:
+                    release.upload_release('v0.3.17', [deb])
+                    self.assertEqual(run.call_count, 1 if exists else 3)
+                    if not exists:
+                        create = run.call_args_list[0].args[0]
+                        self.assertEqual(create[:4], ['gh', 'release', 'create', 'v0.3.17'])
+                        self.assertIn('--draft', create)
+                        self.assertIn('--verify-tag', create)
+                    self.assertEqual(run.call_args.args[0],
+                                     ['gh', 'release', 'upload', 'v0.3.17', '--repo',
+                                      'ggbond-control/inspection_bringup', '--clobber', deb])
+            deb.write_bytes(b'invalid checksum')
+            with patch.object(release.subprocess, 'run') as run:
+                with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                    release.upload_release('v0.3.17', [deb])
+                run.assert_not_called()
+
+    def test_release_upload_skips_matching_remote_digest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            matching = root / 'control-driver_0.3.17_arm64.deb'
+            changed = root / 'control-task_0.3.17_arm64.deb'
+            for deb in (matching, changed):
+                deb.write_bytes(b'new deb content')
+                deb.with_name(deb.name + '.sha256').write_text(f'{release.digest(deb)}  {deb.name}\n')
+            found = subprocess.CompletedProcess([], 0,
+                'https://api.github.com/repos/ggbond-control/inspection_bringup/releases/17\n')
+            assets = [
+                dict(name=matching.name, state='uploaded', digest='sha256:' + release.digest(matching)),
+                dict(name=changed.name, state='uploaded', digest='sha256:' + '0' * 64),
+            ]
+            with patch.object(release.subprocess, 'run', return_value=found), \
+                    patch.object(release, 'output', return_value='\n'.join(map(json.dumps, assets))) as output, \
+                    patch.object(release, 'run') as run:
+                release.upload_release('v0.3.17', [matching])
+                run.assert_not_called()
+                release.upload_release('v0.3.17', [matching, changed])
+                self.assertEqual(run.call_args.args[0][-2:], ['--clobber', changed])
+                self.assertIn(found.stdout.strip() + '/assets?per_page=100', output.call_args.args[0])
+
+    def test_source_token_from_environment_skips_prompt(self):
+        with patch.dict(os.environ, {'PACKAGE_TOKEN': 'source-test-token',
+                                     'GH_TOKEN': 'release-test-token'}), \
+                patch.object(release.sys.stdin, 'isatty', return_value=False), \
+                patch.object(release.getpass, 'getpass') as prompt:
+            with release.github_access() as env:
+                self.assertNotIn('PACKAGE_TOKEN', env)
+                self.assertNotIn('GH_TOKEN', env)
+                header = env['GIT_CONFIG_VALUE_1'].split()[-1]
+                self.assertEqual(release.base64.b64decode(header), b'x-access-token:source-test-token')
+            prompt.assert_not_called()
+
+    def test_upload_only_uses_selected_cached_deb(self):
+        with tempfile.TemporaryDirectory() as temp:
+            argv = ['package.sh', '--component', 'navigation', '--version', '0.3.17',
+                    '--work-dir', temp, '--upload-only']
+            with patch.object(release.sys, 'argv', argv), \
+                    patch.object(release.shutil, 'which', return_value='/usr/bin/gh'), \
+                    patch.object(release, 'host_architecture', return_value='arm64'), \
+                    patch.object(release, 'build_components') as build, \
+                    patch.object(release, 'upload_release') as upload:
+                release.main()
+            build.assert_not_called()
+            upload.assert_called_once_with('v0.3.17', [
+                Path(temp) / 'navigation/dist/control-navigation_0.3.17_arm64.deb'])
+
     def test_driver_provenance_ignores_release_labels_but_tracks_actual_outputs(self):
         original = dict(architecture='amd64', build_input_sha256='build', install_sha256='install',
                         version='0.3.12', builder_image='image', requested_tag='v0.3.12',
@@ -838,13 +919,32 @@ class Packaging(unittest.TestCase):
 
     def test_cli_rejects_missing_invalid_or_irrelevant_tag_before_build(self):
         script = Path(release.__file__)
-        for extra, message in [([], '--tag is required'),
-                               (['--tag', 'v0.3.5-rc1'], '--tag must be'),
-                               (['--package-only', '--tag', 'v0.3.5'], 'omit --tag')]:
-            result = subprocess.run(['/usr/bin/python3', str(script), '--version', '0.3.5', *extra],
+        for version, extra, message in [
+            ('0.3.5-1', [], 'is required for source builds'),
+            ('0.3.5', ['--tag', 'v0.3.5-rc1'], '--tag must be'),
+            ('0.3.5', ['--package-only', '--tag', 'v0.3.5'], 'omit --tag'),
+            ('0.3.5', ['--upload', '--upload-only'], 'cannot be combined'),
+        ]:
+            result = subprocess.run(['/usr/bin/python3', str(script), '--version', version, *extra],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 2)
             self.assertIn(message, result.stderr)
+
+    def test_cli_infers_source_tags_from_effective_component_versions(self):
+        for upload_flag in ('--upload', '--upload-release'):
+            argv = ['package.sh', '--version', '0.3.18', '--task-version', '0.4.0',
+                    '--release-tag', 'v0.3.18', upload_flag]
+            with self.subTest(upload_flag=upload_flag), patch.object(release.sys, 'argv', argv):
+                args = release.arguments()
+                self.assertTrue(args.upload_release)
+                self.assertEqual(args.driver_tag, 'v0.3.18')
+                self.assertEqual(args.task_tag, 'v0.4.0')
+        argv = ['package.sh', '--version', '0.3.18-1', '--tag', 'v0.3.17', '--task-tag', 'v0.3.18']
+        with patch.object(release.sys, 'argv', argv):
+            args = release.arguments()
+            self.assertEqual(args.tag, 'v0.3.17')
+            self.assertIsNone(args.driver_tag)
+            self.assertEqual(args.task_tag, 'v0.3.18')
 
     def test_package_only_never_reads_remote_sources_or_credentials(self):
         with tempfile.TemporaryDirectory() as temp:

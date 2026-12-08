@@ -139,12 +139,11 @@ Install Docker, Git, Python 3, `python3-yaml` and dpkg on the host. `docker vers
 a working server accessible without sudo. Docker supplies compiler/ROS build
 dependencies. Allow sufficient disk space and start with `-j1` on an 8 GiB board.
 
-Each invocation prompts once for a read-only GitHub token when its first source
-fetch begins, in an interactive terminal without echo. All selected components
-reuse it in process memory. It is passed only through Git subprocess environments,
-not stored in logs, Git configuration, manifests, images or debs. The credential
-environment is cleared at process completion or failure. `--package-only` neither reads credentials nor
-contacts source repositories.
+Set `PACKAGE_TOKEN` to a token with read access to the source
+repositories for unattended builds. Without it, the script prompts once without
+echo before the first source operation. All selected components share the scoped
+Git environment, which is cleared at process completion or failure.
+`--package-only` and `--upload-only` skip source repository access.
 
 Remote Git failures report the repository, stage (`query`, `fetch`, or
 `checkout`), attempt count and a fixed diagnostic category. Raw Git output,
@@ -162,7 +161,7 @@ Build all four components in driver, navigation, task, cooperation order (`--com
 is the default). The generated driver deb becomes each consumer's build underlay:
 
 ```bash
-bash scripts/package.sh --version 0.3.5 --tag v0.3.5 -j1
+bash scripts/package.sh --version 0.3.5 -j1
 ```
 
 Build driver only, including every bridge backend:
@@ -229,7 +228,7 @@ bash scripts/package.sh --component navigation \
 | --- | --- |
 | `--component driver\|navigation\|task\|cooperation\|all` | Components to build/package; default `all` |
 | `--version` | Default Debian version for requested components |
-| `--tag` | Default organization source tag, e.g. `v0.3.5` |
+| `--tag` | Source tag override. Each component with an `X.Y.Z` version defaults to `vX.Y.Z`. Set a tag explicitly for Debian revisions such as `0.3.5-1`. |
 | `--driver-version`, `--navigation-version` | Override the corresponding Debian version |
 | `--driver-tag`, `--navigation-tag` | Override the corresponding source tag |
 | `--task-version`, `--task-tag` | Task Debian version and source tag overrides |
@@ -241,13 +240,45 @@ bash scripts/package.sh --component navigation \
 | `-j`, `--jobs` | Compiler parallelism; default `1` |
 | `--select PKG ...` | Rebuild selected packages and consumers; requires complete component cache |
 | `--package-only` | Repackage complete cache; incompatible with tags and `--select` |
+| `--upload` | Upload the selected build artifacts after packaging succeeds |
+| `--upload-only` | Upload existing artifacts from the selected components' `dist` directories |
+| `--release-tag` | GitHub Release tag; defaults to `v<Debian version>` for a single version |
 | `--rebuild-image` | Rerun Docker build, allowing Docker layer caching |
 
-`--select` checks all source repositories within the chosen component. Changes
+`--component` selects which debs to produce. `--select` limits which ROS
+packages and their consumers to rebuild inside those components. It checks all
+source repositories within the chosen component. Changes
 outside its consumer closure are rejected. In `all` mode a selection confined to
 one consumer repackages the other cached components; selecting driver packages
 also rebuilds all navigation/task/cooperation consumers. To avoid publishing unrelated
 components, select a single consumer component with `--driver-deb`.
+
+## GitHub Release Upload
+
+Install GitHub CLI on the build host and authenticate it with `gh auth login` or
+`GH_TOKEN` with write access to `ggbond-control/inspection_bringup`. The upload
+uses this authentication independently of the read-only source token. Create the
+Release tag in that repository before uploading. `--tag` selects source refs;
+`--release-tag` selects the destination and is required when uploading multiple
+Debian versions in the same invocation.
+
+```bash
+bash scripts/package.sh --version 0.3.17 -j4 --upload
+bash scripts/package.sh --version 0.3.17 --upload-only
+```
+
+Run the command on each architecture's build host. The script creates a draft if
+needed, reuses an existing release, and uploads only the debs. It verifies each
+deb against its local SHA256 file before uploading. Both metadata files remain in
+`dist/`, and each deb includes its source manifest. GitHub displays a SHA256
+digest for the uploaded deb.
+
+The script skips an uploaded deb when its name and GitHub SHA256 digest both
+match the local file. It uploads new files and replaces same-name assets with
+a different or unavailable digest. Publish the draft after the expected debs
+are present. Download the debs from the published Release. GitHub can reject
+replacement on an immutable release. After a partial failure, retry with
+`--upload-only` using the same component, version, cache and Release tag options.
 
 ## Versions and Dependencies
 
