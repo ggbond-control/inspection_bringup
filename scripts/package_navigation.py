@@ -21,6 +21,8 @@ from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 import yaml
 
+from validate_navigation_deb import check_nav_bridge_payload
+
 ROOT = Path(__file__).resolve().parents[1]
 CPU_FLAGS = {
     'amd64': '-march=x86-64 -mtune=generic',
@@ -69,22 +71,32 @@ def load_package_catalog(path):
         if dockerfile.is_absolute() or '..' in dockerfile.parts:
             raise ValueError(f'{component}: invalid Dockerfile path')
         spec['image'].format(architecture='amd64')
-        for key in ('packages', 'embedded_packages'):
-            entries = spec.get(key, {})
-            if not isinstance(entries, dict) or (key == 'packages' and not entries):
-                raise ValueError(f'{component}: {key} must be a mapping')
-            for name, source in entries.items():
-                if not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9_]*', name):
-                    raise ValueError(f'{component}: invalid ROS package name')
-                if name in owners:
-                    raise ValueError(f'duplicate package ownership: {name}')
-                owners.add(name)
-                if not isinstance(source, str) or not source or Path(source).is_absolute() or '..' in Path(source).parts:
-                    raise ValueError(f'{name}: invalid source path')
-                if key == 'packages' and not re.fullmatch(r'[A-Za-z0-9_.-]+', source):
-                    raise ValueError(f'{name}: expected repository name, not a URL/path')
-            if key == 'embedded_packages' and entries and component != 'driver':
-                raise ValueError('embedded packages currently require the driver nav_bridge adapter')
+        entries = spec.get('packages')
+        if not isinstance(entries, dict) or not entries:
+            raise ValueError(f'{component}: packages must be a nonempty mapping')
+        for name, repo in entries.items():
+            if not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9_]*', name):
+                raise ValueError(f'{component}: invalid ROS package name')
+            if name in owners:
+                raise ValueError(f'duplicate package ownership: {name}')
+            owners.add(name)
+            if (not isinstance(repo, str) or not repo or repo in ('.', '..') or
+                    Path(repo).is_absolute() or '..' in Path(repo).parts):
+                raise ValueError(f'{name}: invalid source path')
+            if not re.fullmatch(r'[A-Za-z0-9_.-]+', repo):
+                raise ValueError(f'{name}: expected repository name, not a URL/path')
+        paths = spec.get('package_paths', {})
+        if not isinstance(paths, dict) or paths.keys() - entries.keys():
+            raise ValueError(f'{component}: package_paths must map declared packages')
+        for name, source in paths.items():
+            if (not isinstance(source, str) or not source or Path(source).is_absolute()
+                    or '..' in Path(source).parts):
+                raise ValueError(f'{name}: invalid source path')
+        for repo in set(entries.values()):
+            names = {name for name, source in entries.items() if source == repo}
+            if len(names) > 1 and (names - paths.keys() or
+                                   len({Path(paths[name]) for name in names}) != len(names)):
+                raise ValueError(f'{component}: shared repository {repo} requires distinct package paths')
         for key in ('cmake_args', 'runtime_dependencies'):
             if not isinstance(spec.get(key, []), list) or not all(isinstance(v, str) for v in spec.get(key, [])):
                 raise ValueError(f'{component}: {key} must be a string list')
@@ -104,12 +116,10 @@ COMPONENTS = ('driver', 'navigation', 'task', 'cooperation')
 ALL_SOURCES = {name: repo for spec in COMPONENT_CONFIG.values() for name, repo in spec['packages'].items()}
 TASK_SOURCES = dict(COMPONENT_CONFIG['task']['packages'])
 NAVIGATION_PACKAGES = set(COMPONENT_CONFIG['navigation']['packages'])
-EMBEDDED_SOURCES = dict(COMPONENT_CONFIG['driver'].get('embedded_packages', {}))
-DRIVER_PACKAGES = set(COMPONENT_CONFIG['driver']['packages']) | EMBEDDED_SOURCES.keys()
+DRIVER_PACKAGES = set(COMPONENT_CONFIG['driver']['packages'])
 DRIVER_PREFIX = Path(COMPONENT_CONFIG['driver']['prefix'])
 ALL_NATIVE = {name: (spec['url'], spec['ref'])
               for name, spec in COMPONENT_CONFIG['driver'].get('native_libraries', {}).items()}
-NAV_BRIDGE_OPTIONS = COMPONENT_CONFIG['driver'].get('cmake_args', [])
 ARM64_RUNTIME_DEPENDS = COMPONENT_CONFIG['navigation'].get('architecture_dependencies', {}).get('arm64', [])
 COMPONENT = 'navigation'
 PREFIX = Path(COMPONENT_CONFIG[COMPONENT]['prefix'])
@@ -141,31 +151,44 @@ def configure_component(component):
     NATIVE = {name: (native['url'], native['ref']) for name, native in spec.get('native_libraries', {}).items()}
 
 
-def prepare_bridge_sources(work, manifest):
-    root = work / 'sources/nav_bridge/third_party/uniubi'
-    for name, relative in EMBEDDED_SOURCES.items():
-        target = work / 'sources' / name
-        if target.exists():
-            shutil.rmtree(target)
-        shutil.copytree(root / relative, target, dirs_exist_ok=True)
-        SOURCES[name] = None
-        hashes = [(str(p.relative_to(root / relative)), digest(p))
-                  for p in sorted((root / relative).rglob('*')) if p.is_file()]
-        if name == 'uniubi':
-            hashes += [(str(p.relative_to(root)), digest(p))
-                       for p in sorted((root / 'uniubi_robot_msgs/idl').rglob('*')) if p.is_file()]
-        manifest['packages'][name] = dict(manifest['packages']['nav_bridge'], embedded_path=relative,
-            sha256=hashlib.sha256(json.dumps(hashes).encode()).hexdigest())
-    if (work / 'sources/idl').exists():
-        shutil.rmtree(work / 'sources/idl')
-    shutil.copytree(root / 'uniubi_robot_msgs/idl', work / 'sources/idl')
-    # nav_bridge's optional Cyvet dependencies are not declared in its manifest.
-    path = work / 'sources/nav_bridge/package.xml'
-    tree = ET.parse(path)
-    for name in EMBEDDED_SOURCES:
-        if not any(v.text == name for v in tree.getroot() if 'depend' in v.tag):
-            ET.SubElement(tree.getroot(), 'depend').text = name
-    write(path, ET.tostring(tree.getroot(), encoding='unicode'))
+def package_source(sources, name):
+    packages = COMPONENT_CONFIG[COMPONENT]['packages']
+    owner = min((n for n, repo in packages.items() if repo == packages.get(name)), default=name)
+    relative = COMPONENT_CONFIG[COMPONENT].get('package_paths', {}).get(name, '.')
+    return sources / owner / relative
+
+
+def prepare_package_sources(work, manifest, tag, git_env):
+    shared = {
+        'nav_bridge_cyvet': ('CYVET.md',),
+        'nav_bridge_r750': ('R750.md',),
+        'nav_bridge_tank': ('TANK.md',),
+        'uniubi': ('nav_bridge_cyvet/third_party/uniubi/uniubi_robot_msgs/idl',),
+    }
+    packages = COMPONENT_CONFIG[COMPONENT]['packages']
+    for repository in dict.fromkeys(packages.values()):
+        names = [name for name, repo in packages.items() if repo == repository]
+        owner = min(names)
+        source = work / 'repositories' / owner
+        revision = fetch_source(f'{CATALOG["repository_base"].rstrip("/")}/{repository}.git',
+                                tag, source, git_env)
+        destination = work / 'sources' / owner
+        sha = snapshot(source, destination)
+        inputs = json.loads((destination / '.navigation-inputs.json').read_text()) if len(names) > 1 else {}
+        for name in names:
+            directory = package_source(work / 'sources', name)
+            package_xml = source / directory.relative_to(destination) / 'package.xml'
+            if not package_xml.is_file() or ET.parse(package_xml).getroot().findtext('name') != name:
+                raise ValueError(f'{name}: package missing or name mismatch in {package_xml}')
+            package_sha = sha
+            if inputs:
+                path = directory.relative_to(destination)
+                roots = (path, *(Path(entry) for entry in shared.get(name, ())))
+                package_sha = cache_digest({relative: digest for relative, digest in inputs.items()
+                                            if any(Path(relative).is_relative_to(root) for root in roots)})
+            manifest['packages'][name] = dict(revision, sha256=package_sha, dirty=False)
+            if directory != destination:
+                manifest['packages'][name]['source_path'] = str(directory.relative_to(destination))
 
 
 def run(args, *, quiet=False, **kwargs):
@@ -490,7 +513,7 @@ def adjust_driver_sources(sources):
 def selected_packages(requested, sources):
     dependencies = {}
     for name in SOURCES:
-        xml = ET.parse(sources / name / 'package.xml').getroot()
+        xml = ET.parse(package_source(sources, name) / 'package.xml').getroot()
         dependencies[name] = {v.text.strip() for v in xml if 'depend' in v.tag and v.text} & SOURCES.keys()
     selected = set(requested)
     while True:
@@ -575,7 +598,7 @@ def prune_obsolete(previous, current):
 
 
 def reset_removed_package_cache(work, args):
-    expected = set(SOURCES) | set(COMPONENT_CONFIG[COMPONENT].get('embedded_packages', {}))
+    expected = set(SOURCES)
     state = work / 'build-state.json'
     indexes = work / 'install/share/ament_index/resource_index/packages'
     recorded = set()
@@ -585,11 +608,22 @@ def reset_removed_package_cache(work, args):
     if indexes.is_dir():
         recorded.update(path.name for path in indexes.iterdir())
     removed = recorded - expected
-    if not removed:
+    legacy_sources = []
+    legacy_build = False
+    if COMPONENT == 'driver' and COMPONENT_CONFIG[COMPONENT].get('package_paths'):
+        legacy_sources = [work / 'sources' / name for name in ('uniubi', 'uniubi_motion_client', 'idl')
+                          if (work / 'sources' / name).is_dir()]
+        if state.is_file():
+            old_packages = json.loads(state.read_text()).get('packages', {})
+            legacy_build = 'nav_bridge' in old_packages and 'nav_bridge_core' not in old_packages
+    if not removed and not legacy_sources and not legacy_build:
         return
     if args.package_only or args.select:
-        raise ValueError('cached package list changed; run a full component build before reusing it')
-    print('[cache] removing obsolete packages: ' + ', '.join(sorted(removed)), flush=True)
+        raise ValueError('cached package list or source layout changed; run a full component build before reusing it')
+    if removed:
+        print('[cache] removing obsolete packages: ' + ', '.join(sorted(removed)), flush=True)
+    for path in legacy_sources:
+        shutil.rmtree(path)
     # Colcon's merged install contains shared hooks outside per-package manifests.
     for relative in ('build', 'install', 'stage'):
         path = work / relative
@@ -737,7 +771,7 @@ def installed_tree_digest(prefix, *, omit_provenance=False):
 def build_input_digest(manifest):
     spec = COMPONENT_CONFIG[COMPONENT]
     # Increment when changing compiler invocation or build adaptations.
-    rules = {key: spec.get(key) for key in ('packages', 'embedded_packages', 'native_libraries',
+    rules = {key: spec.get(key) for key in ('packages', 'package_paths', 'native_libraries',
                                           'cmake_args', 'prefix', 'recipe_revision')}
     return cache_digest(dict(cache_version=1, rules=rules, architecture=manifest['architecture'],
                              code=(BUILD_RULES_SHA, COMPONENT_BUILD_RULES_SHA[COMPONENT]),
@@ -830,13 +864,11 @@ def assemble(work, version, manifest):
     if actual != set(SOURCES):
         raise ValueError(f'unexpected packaged ROS package list: {sorted(actual)}')
     if COMPONENT == 'driver':
-        for model in ('x30', 'd1_max', 'cyvet', 'tank', 'r750'):
-            if not (dest / f'lib/nav_bridge/{model}_nav_bridge_node').is_file():
-                raise ValueError(f'missing nav_bridge backend: {model}')
+        check_nav_bridge_payload(dest)
     docs = stage / 'usr/share/doc' / PACKAGE_NAME
     docs.mkdir(parents=True)
     licenses = docs / 'licenses'
-    for name, directory in [(n, work / 'sources' / n) for n in SOURCES] + [
+    for name, directory in [(n, package_source(work / 'sources', n)) for n in SOURCES] + [
             (n, work / 'native-src' / n) for n in NATIVE]:
         for p in directory.iterdir():
             if p.is_file() and p.name.lower().startswith(('license', 'copying', 'copyright', 'notice')):
@@ -892,8 +924,6 @@ def inside(args):
     work = Path('/release')
     check_cache_architecture(work, host_architecture())
     manifest = json.loads((work / 'inputs.json').read_text())
-    if COMPONENT == 'driver':
-        SOURCES.update({name: None for name in EMBEDDED_SOURCES})
     flags = CPU_FLAGS[manifest['architecture']]
     complete = work / 'build-state.json'
     if args.package_only:
@@ -1010,7 +1040,7 @@ def arguments():
     p.add_argument('--work-dir', type=Path, help='persistent cache; defaults to ~/.cache/inspection-navigation-deb/<host architecture>')
     p.add_argument('-j', '--jobs', type=int, default=1)
     mode = p.add_mutually_exclusive_group()
-    mode.add_argument('--select', nargs='+', choices=list(ALL_SOURCES) + list(EMBEDDED_SOURCES), help='rebuild selected packages and their consumers')
+    mode.add_argument('--select', nargs='+', choices=list(ALL_SOURCES), help='rebuild selected packages and their consumers')
     mode.add_argument('--package-only', action='store_true', help='repackage last complete build, without compiling')
     p.add_argument('--rebuild-image', action='store_true', help='rebuild cached Docker build environment')
     p.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
@@ -1150,7 +1180,8 @@ def cached_sources(work):
         entries = previous.setdefault(section, {})
         root = work / directory
         for name in list(entries):
-            if not entries[name].get('embedded_path') and not (root / name / '.git').exists():
+            if not (entries[name].get('source_path') or entries[name].get('embedded_path')
+                    or (root / name / '.git').exists()):
                 del entries[name]
         for source in root.iterdir() if root.exists() else ():
             if not (source / '.git').exists():
@@ -1253,17 +1284,8 @@ def build_component(args):
                 driver, minimum, maximum = driver_underlay(args, work, architecture)
                 manifest.update(driver=driver, driver_min_version=minimum, driver_max_version=maximum)
             with (GITHUB_SESSION.access() if GITHUB_SESSION else github_access()) as git_env:
-                for name, repository in SOURCES.items():
-                    source = work / 'repositories' / name
-                    revision = fetch_source(f'{CATALOG["repository_base"].rstrip("/")}/{repository}.git',
-                                            args.tag, source, git_env)
-                    if ET.parse(source / 'package.xml').getroot().findtext('name') != name:
-                        raise ValueError(f'package name mismatch: {source}')
-                    sha = snapshot(source, work / 'sources' / name)
-                    manifest['packages'][name] = dict(revision, sha256=sha, dirty=False)
+                prepare_package_sources(work, manifest, args.tag, git_env)
                 release_adjustments(work / 'sources')
-                if COMPONENT == 'driver':
-                    prepare_bridge_sources(work, manifest)
                 for name, (url, fixed_ref) in NATIVE.items():
                     source = work / 'native-src' / name
                     if url.startswith('https://github.com/ggbond-control/'):
@@ -1352,8 +1374,7 @@ def build_components_sequential(args):
         image_template = COMPONENT_CONFIG[component]['image']
         current.rebuild_image = args.rebuild_image and image_template not in rebuilt_images
         if args.select:
-            current.select = [n for n in args.select if n in SOURCES or
-                              (component == 'driver' and n in EMBEDDED_SOURCES)]
+            current.select = [n for n in args.select if n in SOURCES]
             if component != 'driver' and set(args.select) & DRIVER_PACKAGES:
                 current.select = None  # Rebuild every consumer of changed driver inputs.
             elif not current.select:
@@ -1375,7 +1396,7 @@ COMPONENT_BUILD_RULES_SHA = {
     component: cache_digest([inspect.getsource(function) for function in functions])
     for component, functions in {
         **{name: (adjustment,) for name, adjustment in RELEASE_ADJUSTMENTS.items()},
-        'driver': (adjust_driver_sources, build_native, prepare_bridge_sources),
+        'driver': (adjust_driver_sources, build_native, prepare_package_sources),
     }.items()
 }
 

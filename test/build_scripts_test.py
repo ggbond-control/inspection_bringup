@@ -23,22 +23,21 @@ class TankBuildProfile(unittest.TestCase):
         with patch.object(sys, 'path', [str(BRINGUP_DIR / 'scripts'), *sys.path]):
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-        all_backends = ('X30', 'D1_MAX', 'CYVET', 'TANK', 'R750')
-        chassis = {'tank': 'TANK', 'r750': 'R750', 'x30': 'X30', 'cyvet': 'CYVET'}
-        cases = (('tank', True), ('r750', True), ('d1m', False), ('x30', True), ('cyvet', True))
-        for model, enabled in cases:
+        chassis = {'tank': 'tank', 'r750': 'r750', 'x30': 'x30',
+                   'd1m': 'd1_max', 'cyvet': 'cyvet', '': 'x30'}
+        for model, plugin in chassis.items():
             with self.subTest(model=model), patch.object(sys, 'argv', ['build_navigation.sh', '--model', model, '--plan']), \
                     patch.dict(os.environ, {'INSPECTION_CONFIG_DIR': str(BRINGUP_DIR / 'config')}):
                 build = module.Build(module.arguments())
-                options = build.config['package_cmake_args'].get('nav_bridge', [])
-                self.assertIn('-DNAV_BRIDGE_BUILD_TANK=' + ('ON' if model == 'tank' else 'OFF'), options)
-                if enabled:
-                    for backend in all_backends:
-                        self.assertIn(f'-DNAV_BRIDGE_BUILD_{backend}=' +
-                                      ('ON' if backend == chassis[model] else 'OFF'), options)
+                drivers = build.config['required_packages']['driver_ws']
+                self.assertIn('nav_bridge', drivers)
+                self.assertEqual({n for n in drivers if n.startswith('nav_bridge_')},
+                                 {'nav_bridge_core', f'nav_bridge_{plugin}'})
+                self.assertNotIn('nav_bridge', build.config['package_cmake_args'])
+                self.assertEqual('uniubi_motion_client' in drivers, model == 'cyvet')
                 if model == 'cyvet':
                     self.assertEqual(build.rmw, 'rmw_cyclonedds_cpp')
-                    self.assertEqual(build.config['package_dependencies']['nav_bridge'], ['uniubi', 'uniubi_motion_client'])
+                    self.assertIn('uniubi', drivers)
                 self.assertEqual(build.repo_path('driver_ws/src/nav_bridge'), build.workspaces['driver_ws'] / 'src/nav_bridge')
 
 
@@ -121,8 +120,7 @@ if name == 'colcon' and 'list' in sys.argv:
     import xml.etree.ElementTree as ET
     roots = sys.argv[sys.argv.index('--base-paths') + 1:sys.argv.index('--names-only')]
     for root in roots:
-        manifest = Path(root) / 'package.xml'
-        if manifest.exists():
+        for manifest in Path(root).rglob('package.xml'):
             print(ET.parse(manifest).getroot().findtext('name'))
     sys.exit(0)
 if name == 'colcon':
@@ -275,46 +273,54 @@ elif name == 'ros2':
         install.mkdir(parents=True, exist_ok=True)
         (install / 'local_setup.bash').write_text('export AMENT_PREFIX_PATH=/selected-driver\n')
 
-    def test_cyvet_discovers_hidden_dependencies_and_passes_build_order_metadata(self):
-        # The nav_bridge repository is a ROS package itself; ordinary recursion
-        # cannot discover the vendor packages beneath its COLCON_IGNORE.
+    def test_navigation_build_selects_model_plugin_and_cyvet_vendor_packages(self):
         manifest = self.bringup / 'config/navigation_deps.repos'
         value = json.loads(manifest.read_text())
         value['repositories']['driver_ws/src/nav_bridge'] = {'type': 'git', 'url': 'unused'}
         manifest.write_text(json.dumps(value))
         bridge = self.root / 'driver_ws/src/nav_bridge'
-        bridge.mkdir(parents=True)
-        (bridge / 'package.xml').write_text('<package><name>nav_bridge</name></package>')
-        vendor = bridge / 'third_party/uniubi'
-        vendor.mkdir(parents=True)
-        (vendor / 'COLCON_IGNORE').touch()
-        for relative, name in [('uniubi_robot_msgs/ros2', 'uniubi'),
-                               ('uniubi_motion_client', 'uniubi_motion_client')]:
-            package = vendor / relative
+        vendor = bridge / 'nav_bridge_cyvet/third_party/uniubi'
+        paths = {'nav_bridge': bridge / 'nav_bridge', 'nav_bridge_core': bridge / 'nav_bridge_core',
+                 'nav_bridge_x30': bridge / 'nav_bridge_x30',
+                 'nav_bridge_cyvet': bridge / 'nav_bridge_cyvet/nav_bridge_cyvet',
+                 'uniubi': vendor / 'uniubi_robot_msgs/ros2',
+                 'uniubi_motion_client': vendor / 'uniubi_motion_client'}
+        for name, package in paths.items():
             package.mkdir(parents=True)
             (package / 'package.xml').write_text(f'<package><name>{name}</name></package>')
-        shutil.copy(BRINGUP_DIR / 'config/build/cyvet.yaml', self.bringup / 'config/build/cyvet.yaml')
-        # This small fixture intentionally contains no other production packages.
-        config = self.root / 'test-build.yaml'
-        config.write_text(json.dumps({'required_packages': {'driver_ws': ['nav_bridge', 'uniubi', 'uniubi_motion_client']}}))
-        for selected in ([], ['--select', 'uniubi', 'uniubi_motion_client', 'nav_bridge']):
-            with self.subTest(selected=selected):
-                result, commands = self.run_build('build_navigation.sh',
-                    ['--model', 'cyvet', '--config', str(config), *selected])
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                driver, = [c for c in commands if c['name'] == 'colcon' and 'build' in c['args']
-                           and 'nav_bridge' in c['args']]
-                for name in ('uniubi', 'uniubi_motion_client'):
-                    self.assertIn(name, driver['args'])
-                self.assertEqual(driver['meta']['names']['nav_bridge']['dependencies'],
-                                 ['uniubi', 'uniubi_motion_client'])
-                self.assertIn('-DNAV_BRIDGE_BUILD_CYVET=ON', driver['meta']['names']['nav_bridge']['cmake-args'])
-                self.assertEqual(driver['rmw'], 'rmw_cyclonedds_cpp')
-                self.assertTrue((vendor / 'COLCON_IGNORE').exists())
-        shutil.rmtree(vendor / 'uniubi_motion_client')
-        result, commands = self.run_build('build_navigation.sh', ['--model', 'cyvet', '--select', 'nav_bridge'])
+        cache = self.root / 'driver_ws/build/nav_bridge/CMakeCache.txt'
+        cache.parent.mkdir(parents=True)
+        cache.write_text(f'CMAKE_HOME_DIRECTORY:INTERNAL={bridge}\n')
+        for model in ('cyvet', 'x30'):
+            profile = self.bringup / 'config/build' / f'{model}.yaml'
+            shutil.copy(BRINGUP_DIR / 'config/build' / profile.name, profile)
+            package_names = ['nav_bridge', 'nav_bridge_core', f'nav_bridge_{model}']
+            if model == 'cyvet':
+                package_names += ['uniubi', 'uniubi_motion_client']
+            # The fixture provides only the bridge packages and vendor sources.
+            config = self.root / 'test-build.yaml'
+            config.write_text(json.dumps({'required_packages': {'driver_ws': package_names}}))
+            for selected in ([], ['--select', *package_names]):
+                with self.subTest(model=model, selected=selected):
+                    result, commands = self.run_build('build_navigation.sh',
+                        ['--model', model, '--config', str(config), *selected])
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    driver, = [c for c in commands if c['name'] == 'colcon' and 'build' in c['args']
+                               and 'nav_bridge' in c['args']]
+                    package_args = driver['args']
+                    start = package_args.index('--packages-select') + 1
+                    end = package_args.index('--build-base')
+                    self.assertEqual(set(package_args[start:end]), set(package_names) |
+                                     (set() if selected else {'driver_ws_package'}))
+                    self.assertEqual(driver['meta'], {'names': {}})
+                    self.assertFalse(cache.exists())
+                    self.assertEqual(driver['rmw'], 'rmw_cyclonedds_cpp' if model == 'cyvet' else 'rmw_fastrtps_cpp')
+        shutil.rmtree(paths['uniubi_motion_client'])
+        config.write_text(json.dumps({'required_packages': {'driver_ws': [
+            'nav_bridge', 'nav_bridge_core', 'nav_bridge_cyvet', 'uniubi', 'uniubi_motion_client']}}))
+        result, commands = self.run_build('build_navigation.sh', ['--model', 'cyvet', '--config', str(config)])
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('additional source not found', result.stderr)
+        self.assertIn('required packages absent from manifest/discovery: uniubi_motion_client', result.stderr)
         self.assertFalse(any(c['name'] == 'colcon' and 'build' in c['args'] for c in commands))
 
     def test_navigation_select_builds_only_requested_package_and_reuses_driver_overlay(self):

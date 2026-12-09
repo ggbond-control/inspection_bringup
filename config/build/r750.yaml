@@ -1,8 +1,2 @@
-# Build the TARKBOT R750 chassis backend in driver_ws; other navigation stages are unchanged.
-package_cmake_args:
-  nav_bridge:
-    - -DNAV_BRIDGE_BUILD_R750=ON
-    - -DNAV_BRIDGE_BUILD_TANK=OFF
-    - -DNAV_BRIDGE_BUILD_X30=OFF
-    - -DNAV_BRIDGE_BUILD_D1_MAX=OFF
-    - -DNAV_BRIDGE_BUILD_CYVET=OFF
+required_packages:
+  driver_ws: [nav_bridge_core, nav_bridge, nav_bridge_r750, livox_ros_driver2, ndt_omp, control_input_msgs, robots_dog_msgs, gnss_driver]

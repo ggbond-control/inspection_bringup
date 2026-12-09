@@ -405,6 +405,13 @@ class Build:
             raise ValueError(f'{workspace}: empty or invalid colcon package list')
         if len(names) != len(set(names)):
             raise ValueError(f'{workspace}: duplicate packages')
+        if workspace == 'driver_ws':
+            required = set(self.config.get('required_packages', {}).get(workspace, []))
+            # Discovery sees every plugin in the repository. A full navigation
+            # build still targets the chassis selected by the build profile.
+            names = [name for name in names if name in required or
+                     (not name.startswith('nav_bridge_') and
+                      name not in ('uniubi', 'uniubi_motion_client'))]
         self.repo_paths[workspace] = repos
         self.packages[workspace] = sorted(names)
         info(f'[check] {workspace} packages: {" ".join(sorted(names))}')
@@ -452,14 +459,15 @@ class Build:
                 missing = sorted(set(required) - set(self.packages[workspace]))
                 if missing:
                     raise ValueError(f'{workspace}: required packages absent from manifest/discovery: {", ".join(missing)}')
-        bridge_args = self.config.get('package_cmake_args', {}).get('nav_bridge', [])
-        if not self.args.skip_driver_build and '-DNAV_BRIDGE_BUILD_TANK=ON' in bridge_args:
+        drivers = self.config.get('required_packages', {}).get('driver_ws', [])
+        if not self.args.skip_driver_build and 'nav_bridge_tank' in drivers:
             self.probe('find_package(CURL REQUIRED)\nfind_package(PkgConfig REQUIRED)\n'
                        'pkg_check_modules(TANK_JSONCPP REQUIRED IMPORTED_TARGET jsoncpp)\n',
                        self.base_env, 'TANK CURL/JsonCpp/pkg-config dependencies')
-        if not self.args.skip_driver_build and '-DNAV_BRIDGE_BUILD_D1_MAX=ON' in bridge_args:
+        if not self.args.skip_driver_build and 'nav_bridge_d1_max' in drivers:
             arch = {'arm64': 'aarch64', 'amd64': 'x86_64'}.get(platform.machine(), platform.machine())
-            sdk = self.workspaces['driver_ws'] / f'src/nav_bridge/third_party/robot_sdk/lib/{arch}/librobot_sdk.so.0.2.1'
+            sdk = (self.repo_path('driver_ws/src/nav_bridge') / 'nav_bridge_d1_max/third_party/robot_sdk' /
+                   'lib' / arch / 'librobot_sdk.so.0.2.1')
             if not sdk.is_file():
                 raise ValueError(f'D1 Max SDK library not found: {sdk}')
         if self.args.interface_underlay:
@@ -553,6 +561,14 @@ class Build:
     def colcon(self, workspace, packages, sources):
         output = self.output(workspace)
         output.mkdir(parents=True, exist_ok=True)
+        if workspace == 'driver_ws' and 'nav_bridge' in packages:
+            bridge_root = self.repo_path('driver_ws/src/nav_bridge')
+            cache = output / 'build/nav_bridge/CMakeCache.txt'
+            # The launch package moved one directory below the old CMake source.
+            if (bridge_root / 'nav_bridge/package.xml').is_file() and cache.is_file():
+                old_home = f'CMAKE_HOME_DIRECTORY:INTERNAL={bridge_root}'
+                if old_home in cache.read_text().splitlines():
+                    cache.unlink()
         # Package-specific switches do not leak into unrelated CMake projects.
         with tempfile.NamedTemporaryFile(mode='w', suffix='.meta') as meta:
             names = {name: {'cmake-args': values}

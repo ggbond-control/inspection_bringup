@@ -187,12 +187,8 @@ Install the HTTP backend build dependencies:
 sudo apt install -y libcurl4-openssl-dev libjsoncpp-dev pkg-config
 ```
 
-`config/build/tank.yaml` enables TANK and explicitly disables X30, D1 Max and
-Cyvet. D1M explicitly disables TANK; the shared profile leaves backend selection
-to nav_bridge's CMake defaults (X30 on, other backends off for a fresh build).
-Changing from a previously configured backend to an unconfigured model requires
-clearing the nav_bridge CMake cache or explicitly setting its backend switches;
-the runtime robot_type does not select build options. Check/build with:
+`config/build/tank.yaml` selects `nav_bridge_core`, `nav_bridge` and
+`nav_bridge_tank` alongside the shared drivers. Check and build with:
 
 ```bash
 scripts/build_navigation.sh --model tank --plan
@@ -247,11 +243,9 @@ builds the D1 Max nav bridge backend. It follows this order:
 4. Build managed driver packages, including `robots_dog_msgs` and `gnss_driver`.
 5. Build managed algorithm packages, including `smac_straight_planner`.
 
-The D1M, Cyvet, TANK and R750 build profiles explicitly select their chassis
-backend and disable the other backends. X30 still uses nav_bridge's default
-backend options; when switching an existing build directory to X30, clear its
-nav_bridge CMake cache or explicitly reset its backend switches. `--model`
-changes this build's profile only; it does not modify runtime `robot.yaml`.
+The X30, D1M, Cyvet, TANK and R750 profiles select their chassis plugin package.
+The shared profile selects X30 when no model is configured. `--model` selects
+the build profile. Set `model` in `robot.yaml` to select the runtime profile.
 
 Each stage loads only its declared underlays. Workspace `local_setup.bash` and
 the interface package's own setup are used to avoid recorded chains that import
@@ -259,46 +253,35 @@ old task/driver/algorithm overlays. Ambient ROS, middleware and library search
 variables are cleared. Repositories are discovered with colcon, respecting
 `COLCON_IGNORE`; missing/empty package lists stop the build.
 
-### Cyvet driver build and missing-executable recovery
+### Cyvet driver build and plugin recovery
 
-Set `model: cyvet` in `config/robot.yaml`. The shared build entry automatically
-loads `config/build/cyvet.yaml`, enables `NAV_BRIDGE_BUILD_CYVET`, disables the
-other chassis backends and uses CycloneDDS. The profile explicitly discovers
-`uniubi` and `uniubi_motion_client` beneath the vendored `COLCON_IGNORE`, leaving
-the marker intact for other models. Colcon metadata supplies their build and
-runtime dependencies to nav_bridge so both vendor packages are built first.
+Set `model: cyvet` in `config/robot.yaml`. The build uses CycloneDDS and
+discovers `uniubi` and `uniubi_motion_client` inside
+`nav_bridge_cyvet/third_party/uniubi`. Colcon uses the package manifests to
+build both vendor packages before `nav_bridge_cyvet`.
 
 ```bash
-# Full navigation build; no manual vendor workspace is required.
 ~/Workspace/task_ws/src/inspection_bringup/scripts/build_navigation.sh -j4
 
-# Repair/rebuild only the Cyvet bridge and its two vendor packages.
+# Rebuild the Cyvet plugin and its vendor packages with the core already installed.
 ~/Workspace/task_ws/src/inspection_bringup/scripts/build_navigation.sh \
-  --select uniubi uniubi_motion_client nav_bridge -j4
+  --select uniubi uniubi_motion_client nav_bridge_cyvet -j4
 
-# Check the resolved profile without building, then inspect installed executables.
-~/Workspace/task_ws/src/inspection_bringup/scripts/build_navigation.sh --plan
 source /opt/ros/jazzy/setup.bash
 source ~/Workspace/driver_ws/install/local_setup.bash
-ros2 pkg executables nav_bridge
-grep NAV_BRIDGE_BUILD_ ~/Workspace/driver_ws/build/nav_bridge/CMakeCache.txt
+ros2 pkg executables nav_bridge_core
+ros2 pkg prefix nav_bridge_cyvet
 ```
 
-The executable list must contain `nav_bridge cyvet_nav_bridge_node`, and the cache
-must show `NAV_BRIDGE_BUILD_CYVET:BOOL=ON`. If only `x30_nav_bridge_node` exists,
-the package built successfully with the wrong backend; changing runtime
-`robot_type` alone cannot create an executable. Update inspection_bringup to
-include the Cyvet build profile and run the repair command above. Do not remove
-the entire three-workspace build/install directories or delete vendor ignore
-markers. `--select` builds only the named packages, so include both vendor
-packages on a fresh Cyvet build. It does not build other missing dependencies.
+The executable list includes `nav_bridge_core nav_bridge_node`. The Cyvet
+package prefix contains `lib/libnav_bridge_cyvet_backend.so` and
+`share/nav_bridge_cyvet/config/cyvet_params.yaml`. Run the full profile if the
+core or common driver dependencies still need installation.
 
 After rebuilding, restart the navigation supervisor with
 `manage_inspection_services.sh restart navigation`, then repeat the normal
-`/navigation_bringup/start` request. A later localization TRACKING timeout is a
-separate map/sensor/initial-pose issue; use the navigation journal to distinguish
-it from a missing bridge executable. Starting the supervisor itself does not
-mean localization or the full navigation stack is ready.
+`/navigation_bringup/start` request. If localization reports a TRACKING timeout,
+check the map, sensor input and initial pose in the navigation journal.
 
 **GTSAM is built on first initialization only.** When its installed CMake config,
 headers and libraries already exist, the helper does not configure, compile or
@@ -320,7 +303,7 @@ scripts/build_navigation.sh --check
 # Reuse installed dependencies; no fetch, interface/dependency builds or native rebuilds.
 scripts/build_navigation.sh --select local_planner
 scripts/build_navigation.sh --select faster_lio gridmapper local_planner -j2
-scripts/build_navigation.sh --select nav_bridge --model tank
+scripts/build_navigation.sh --select nav_bridge_tank --model tank
 
 # Inspect selection or check package/source/installed-underlay paths without building.
 scripts/build_navigation.sh --select local_planner --plan

@@ -519,9 +519,9 @@ device_id、IP 等单机差异可在 parameters 中覆盖。公共 nav_bridge.co
 X30 的充电退出服务在型号层指定为 /inspection_charge_executor/exit_charge；
 其他型号继承公共 /inspection_charge_executor/undock，Cyvet 关闭 charge_precheck。
 nav_bridge_config 是 launch 文件覆盖参数，运行时服务字段为 nav_bridge.config。
-内部传给 nav_bridge 子 launch 的参数仍叫 params_file。子 launch 接受 d1m，
-并保留 d1_max 旧别名；可执行程序名仍为 d1_max_nav_bridge_node。
-cyclonedds_config 是独立 XML 路径，不参与 YAML 合并。
+内部传给 nav_bridge 子 launch 的参数为 `params_file`。子 launch 根据 `robot_type` 加载插件，
+并通过 `nav_bridge_core/nav_bridge_node` 启动。D1 Max 支持 `d1m` 和 `d1_max` 两个名称。
+`cyclonedds_config` 是独立 XML 路径。
 
 D1 Max 可在本机的 `robot.yaml` 设定 `/stand` 和 `/ready` 使用的初始步态：
 
@@ -630,9 +630,9 @@ realpath config/calibration/d1m.yaml
 
 | bringup 字段 | 子模块参数 | 说明 |
 | --- | --- | --- |
-| `nav_bridge.robot_type` | `robot_type` | `x30`、`d1m`、`cyvet` |
-| `nav_bridge.config` | `params_file` | 型号完整文件；普通相对路径相对 `nav_bridge/config/` |
-| `nav_bridge.cyclonedds_config` | `cyclonedds_config` | 同上，如已有 `cyvet_cyclonedds.xml` |
+| `nav_bridge.robot_type` | `robot_type` | `x30`、`d1m`（`d1_max`）、`cyvet`、`tank`、`r750` |
+| `nav_bridge.config` | `params_file` | 型号完整文件。相对路径从对应插件包的 `config/` 解析 |
+| `nav_bridge.cyclonedds_config` | `cyclonedds_config` | 相对路径从 `nav_bridge_cyvet/config/` 解析，如 `cyvet_cyclonedds.xml` |
 | `livox.launch_file` | 选择 launch 文件 | 默认仍为 `msg_multi_MID360_launch.py` |
 | `livox.config` | `user_config_path` | 型号完整 JSON；普通相对路径相对 `livox_ros_driver2/config/` |
 | `slam.config` | `config` | 相对 `faster_lio/config/`，或绝对路径 |

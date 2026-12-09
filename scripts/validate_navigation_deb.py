@@ -12,10 +12,29 @@ import struct
 import subprocess
 import time
 
-from ament_index_python.packages import get_package_prefix, get_package_share_directory
+def check_nav_bridge_payload(prefix):
+    executable = prefix / 'lib/nav_bridge_core/nav_bridge_node'
+    if not executable.is_file() or not os.access(executable, os.X_OK):
+        raise ValueError(f'missing executable: {executable}')
+    required = ['share/nav_bridge/launch/nav_bridge.launch.py',
+                'share/nav_bridge/config/nav_bridge.yaml',
+                'share/nav_bridge_cyvet/config/cyvet_cyclonedds.xml']
+    for model in ('x30', 'd1_max', 'cyvet', 'tank', 'r750'):
+        package = f'nav_bridge_{model}'
+        required.extend([
+            f'lib/lib{package}_backend.so',
+            f'share/{package}/config/{model}_params.yaml',
+            f'share/{package}/plugins.xml',
+            f'share/ament_index/resource_index/nav_bridge_core__pluginlib__plugin/{package}',
+        ])
+    for relative in required:
+        if not (prefix / relative).is_file():
+            raise ValueError(f'missing nav_bridge resource: {prefix / relative}')
 
 
 def main():
+    from ament_index_python.packages import get_package_prefix, get_package_share_directory
+
     prefix = Path('/opt/inspection/navigation')
     driver = Path('/opt/inspection/driver')
     manifests = [json.loads((driver / 'share/control_release/manifest.json').read_text())]
@@ -35,8 +54,8 @@ def main():
         assert subprocess.check_output(['dpkg', '--print-architecture'], text=True).strip() == item['architecture']
     manifest = manifests[-1]
     assert subprocess.check_output(['dpkg', '--print-architecture'], text=True).strip() == manifest['architecture']
-    for model in ('x30', 'd1_max', 'cyvet', 'tank', 'r750'):
-        assert os.access(driver / f'lib/nav_bridge/{model}_nav_bridge_node', os.X_OK), model
+    check_nav_bridge_payload(driver)
+    subprocess.run(['ros2', 'launch', 'nav_bridge', 'nav_bridge.launch.py', '--show-args'], check=True)
     for module in ['inspection_interfaces.msg', 'inspection_interfaces.srv', 'inspection_interfaces.action',
                    'robots_dog_msgs.msg', 'control_input_msgs.msg', 'livox_ros_driver2.msg',
                    'uniubi.msg'] + (['faster_lio.msg', 'gridmapper.srv'] if has_navigation else []):
@@ -86,7 +105,7 @@ def main():
             if name != 'coordination_robot_traffic':
                 assert os.access(f'/opt/inspection/cooperation/lib/{name}/{name}_node', os.X_OK)
     if not has_navigation:
-        print(f'PASS: {len(manifests)} components, bridge executables, interfaces and {count} ELF files')
+        print(f'PASS: {len(manifests)} components, bridge node, backend plugins, interfaces and {count} ELF files')
         return
     for name in ['libdummy_controller_plugin.so', 'libsmac_straight_planner.so']:
         ctypes.CDLL(str(prefix / 'lib' / name))

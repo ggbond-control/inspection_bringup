@@ -33,7 +33,7 @@ components:
     prefix: /opt/inspection/driver
     image: *builder_image
     dockerfile: *builder_dockerfile
-    recipe_revision: driver-v2
+    recipe_revision: driver-v3
     packages:
       inspection_interfaces: inspection_interfaces
       robots_dog_msgs: robots_dog_msgs
@@ -41,11 +41,25 @@ components:
       livox_ros_driver2: livox_ros_driver2
       gnss_driver: gnss_driver
       nav_bridge: nav_bridge
+      nav_bridge_core: nav_bridge
+      nav_bridge_x30: nav_bridge
+      nav_bridge_d1_max: nav_bridge
+      nav_bridge_cyvet: nav_bridge
+      nav_bridge_tank: nav_bridge
+      nav_bridge_r750: nav_bridge
+      uniubi: nav_bridge
+      uniubi_motion_client: nav_bridge
       ndt_omp: ndt_omp
-    # Copied from nav_bridge/third_party/uniubi; not separate Git repositories.
-    embedded_packages:
-      uniubi: uniubi_robot_msgs/ros2
-      uniubi_motion_client: uniubi_motion_client
+    package_paths:
+      nav_bridge: nav_bridge
+      nav_bridge_core: nav_bridge_core
+      nav_bridge_x30: nav_bridge_x30
+      nav_bridge_d1_max: nav_bridge_d1_max
+      nav_bridge_cyvet: nav_bridge_cyvet/nav_bridge_cyvet
+      nav_bridge_tank: nav_bridge_tank
+      nav_bridge_r750: nav_bridge_r750
+      uniubi: nav_bridge_cyvet/third_party/uniubi/uniubi_robot_msgs/ros2
+      uniubi_motion_client: nav_bridge_cyvet/third_party/uniubi/uniubi_motion_client
     native_libraries:
       gtsam:
         url: https://github.com/borglab/gtsam.git
@@ -53,12 +67,6 @@ components:
       livox_sdk2:
         url: https://github.com/ggbond-control/livox_sdk2.git
         ref: jazzy
-    cmake_args:
-      - -DNAV_BRIDGE_BUILD_X30=ON
-      - -DNAV_BRIDGE_BUILD_D1_MAX=ON
-      - -DNAV_BRIDGE_BUILD_CYVET=ON
-      - -DNAV_BRIDGE_BUILD_TANK=ON
-      - -DNAV_BRIDGE_BUILD_R750=ON
     runtime_dependencies:
       - ros-jazzy-ros-base
       - ros-jazzy-pcl-ros

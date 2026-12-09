@@ -2,8 +2,8 @@
 
 这些参数最初取自 D1M-B 的子模块 Git HEAD，来源记录见下表。
 nav_bridge 的完整参数位于 models/<model>/navigation/param_<model>_nav_bridge.yaml，
-没有公共 default。型号 navigate.yaml 选择 robot_type（x30/d1m/cyvet）及 config；
-单机 parameters 覆盖后生成快照。Cyvet 参数来自 nav_bridge/config/cyvet_params.yaml。
+没有公共 default。型号 navigate.yaml 选择 robot_type（x30/d1m/cyvet/tank/r750）及 config；
+单机 parameters 覆盖后生成快照。Cyvet 插件的默认参数由 nav_bridge_cyvet 包安装。
 Livox 同样没有公共 default；livox.config 选择型号目录中的完整 JSON。
 X30 保留四雷达 MID360 网络及外参，Cyvet 默认使用 MID360s，另存 MID360 备选。
 D1M 不配置 JSON、不启动 Livox。bringup 不再使用 livox.model；子 launch 接收 user_config_path。

@@ -27,8 +27,8 @@ FILE_FIELDS = {
         ("sensor_rs485", "params_file"): ("sensor_rs485", "config"),
     },
     "navigation": {
-        ("nav_bridge", "config"): ("nav_bridge", "config"),
-        ("nav_bridge", "cyclonedds_config"): ("nav_bridge", "config"),
+        ("nav_bridge", "config"): ("nav_bridge_x30", "config"),
+        ("nav_bridge", "cyclonedds_config"): ("nav_bridge_cyvet", "config"),
         ("livox", "config"): ("livox_ros_driver2", "config"),
         ("slam", "config"): ("faster_lio", "config"),
         ("gnss", "config"): ("gnss_driver", "config"),
@@ -257,6 +257,11 @@ def resolve_files(config, module, origin, config_dir=None, model=None):
                     raise ValueError(f'{origin}: {parts[0]}.{override_key} requires a managed '
                                      '${INSPECTION_CONFIG_DIR}/navigation/ or models/ file; '
                                      'standalone paths use complete files')
+            if module == "navigation" and parts == ("nav_bridge", "config"):
+                robot_type = cursor.get("robot_type") or "x30"
+                if robot_type == "d1m":
+                    robot_type = "d1_max"
+                package = f"nav_bridge_{robot_type}"
             cursor[parts[-1]] = file_path(
                 value, package, directory, f"{origin}: {'.'.join(parts)}",
                 check_exists=(module != "services"), config_dir=root)

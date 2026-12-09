@@ -50,6 +50,9 @@ docker run --rm --platform "linux/${HOST_ARCH}" \
       fi
     done
     apt-get remove -y control-driver
-    test ! -f /opt/inspection/driver/lib/nav_bridge/r750_nav_bridge_node
+    test ! -e /opt/inspection/driver/lib/nav_bridge_core/nav_bridge_node
+    test ! -e /opt/inspection/driver/lib/libnav_bridge_r750_backend.so
+    test ! -e /opt/inspection/driver/share/nav_bridge_r750/config/r750_params.yaml
+    test ! -e /opt/inspection/driver/share/nav_bridge/launch/nav_bridge.launch.py
     echo "PASS: apt installation, sequential upgrades, unprivileged checks and removal"
   '

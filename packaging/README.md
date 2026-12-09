@@ -19,7 +19,7 @@ Each `components` entry defines:
 | --- | --- |
 | `deb_name`, `prefix` | Debian name and isolated installation prefix |
 | `packages` | ROS package name to organization Git repository name mapping |
-| `embedded_packages` | Driver's UniUbi packages inside nav_bridge's vendored source |
+| `package_paths` | Package directories relative to a shared repository root |
 | `native_libraries` | Native dependency URL and fixed ref (organization repos still follow the requested tag policy) |
 | `runtime_dependencies` | Explicit apt dependencies, added to ELF-discovered dependencies |
 | `architecture_dependencies` | Additional dependencies by architecture, such as arm64 OpenCL |
@@ -51,16 +51,16 @@ The table below describes the shipped catalog:
 
 | Debian package | Contents | Install prefix |
 | --- | --- | --- |
-| `control-driver` | `inspection_interfaces`, `robots_dog_msgs`, `control_input_msgs`, `gnss_driver`, `livox_ros_driver2`, `ndt_omp`, `nav_bridge`, embedded `uniubi` and `uniubi_motion_client`, GTSAM and Livox SDK | `/opt/inspection/driver` |
+| `control-driver` | `inspection_interfaces`, `robots_dog_msgs`, `control_input_msgs`, `gnss_driver`, `livox_ros_driver2`, `ndt_omp`, `nav_bridge`, `nav_bridge_core`, five chassis plugins, `uniubi`, `uniubi_motion_client`, GTSAM and Livox SDK | `/opt/inspection/driver` |
 | `control-navigation` | `faster_lio`, `gridmapper`, `local_planner`, `multi_map_nav`, `smac_straight_planner` | `/opt/inspection/navigation` |
 | `control-task` | `alarm_manager`, `light_manager`, `acoustic_monitor`, `gas_monitor`, `sensor_rs485`, `sensor_gimbal`, `inspection_charge_executor`, `inspection_platform_bridge`, `inspection_task_hub` | `/opt/inspection/task` |
 | `control-cooperation` | `coordination_robot_planner`, `coordination_robot_election`, `coordination_robot_agent`, `coordination_robot_traffic`, `swarm_protocol`, `swarm_consensus`, `swarm_mission_planner`, `swarm_execution_agent`, `swarm_mqtt_transport`, `swarm_mission_coordinator` | `/opt/inspection/cooperation` |
 
-Driver explicitly enables X30, D1 Max, Cyvet, TANK and R750 bridge executables
-on both architectures. An unavailable SDK/backend stops the build instead of
-silently omitting that model. Cyvet interfaces/client come from the selected
-nav_bridge revision. Runtime model selection remains bringup's responsibility;
-packaging does not read `robot.yaml`.
+The driver builds the shared bridge executable and the X30, D1 Max, Cyvet,
+TANK and R750 plugins on both architectures. The bridge packages and Cyvet
+dependencies come from one `nav_bridge` checkout. Use a release tag that
+resolves to a `nav_bridge` revision with the package layout in
+`packages.yaml`. Bringup selects the active plugin at runtime.
 
 `inspection_bringup`, device-specific configuration, maps and system services
 are excluded. Generic launch/config resources and ROS package indexes remain
@@ -373,7 +373,8 @@ source /opt/inspection/driver/local_setup.bash
 source /opt/inspection/navigation/local_setup.bash
 source /opt/inspection/task/local_setup.bash  # If control-task is installed
 source /opt/inspection/cooperation/local_setup.bash  # If control-cooperation is installed
-ros2 pkg executables nav_bridge
+ros2 pkg executables nav_bridge_core
+ros2 launch nav_bridge nav_bridge.launch.py --show-args
 ros2 pkg executables local_planner
 ```
 

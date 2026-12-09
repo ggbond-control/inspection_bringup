@@ -25,9 +25,10 @@ MAKEFLAGS=-j1 CMAKE_BUILD_PARALLEL_LEVEL=1 colcon build \
   --cmake-force-configure --cmake-args -DCMAKE_BUILD_TYPE=Release
 ```
 
-It does not run a bare global `colcon build`. `nav_bridge` is intentionally not
-listed in the managed dependency file because it is not owned by task hub
-bringup.
+The task dependency manifest covers task bringup. The navigation dependency
+manifest fetches the `nav_bridge` repository, and
+`scripts/build_navigation.sh` selects the core, launch and chassis plugin
+packages for the configured model.
 
 All CMake packages are explicitly built in Release mode. Packages are built one
 at a time, with one build job per package by default (`-j1`). Increase jobs within

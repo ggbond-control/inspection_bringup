@@ -465,6 +465,26 @@ class LaunchConfiguration(unittest.TestCase):
         self.assertEqual(captured['livox_ros_driver2'][1]['user_config_path'], str(external))
         self.assertNotIn('model', captured['livox_ros_driver2'][1])
 
+    def test_bridge_launch_resolves_relative_files_in_plugin_share(self):
+        config = cfg.load_config('navigation')
+        for robot_type in ('d1m', 'd1_max'):
+            with self.subTest(robot_type=robot_type):
+                context = context_for(navigation, nav_bridge_robot_type=robot_type,
+                                      nav_bridge_config='d1_max_params.yaml')
+                resolved = navigation.apply_launch_overrides(context, config)
+                arguments = navigation.optional_module_arguments(context, resolved, 'nav_bridge', False)
+                self.assertEqual(arguments['robot_type'], robot_type)
+                self.assertTrue(arguments['params_file'].endswith(
+                    '/share/nav_bridge_d1_max/config/d1_max_params.yaml'))
+        context = context_for(navigation, nav_bridge_robot_type='cyvet',
+                              nav_bridge_cyclonedds_config='cyvet_cyclonedds.xml')
+        resolved = navigation.apply_launch_overrides(context, config)
+        arguments = navigation.optional_module_arguments(context, resolved, 'nav_bridge', False)
+        self.assertEqual(arguments['robot_type'], 'cyvet')
+        self.assertNotIn('params_file', arguments)
+        self.assertTrue(arguments['cyclonedds_config'].endswith(
+            '/share/nav_bridge_cyvet/config/cyvet_cyclonedds.xml'))
+
     def test_legacy_config_does_not_send_new_optional_arguments(self):
         config = cfg.read_yaml(self.root / 'navigate.yaml')
         for section, field in [('nav_bridge', 'config'), ('slam', 'config'),

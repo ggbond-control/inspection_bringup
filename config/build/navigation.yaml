@@ -25,6 +25,6 @@ system_cmake_packages:
 check_geographiclib: true
 
 required_packages:
-  driver_ws: [nav_bridge, livox_ros_driver2, ndt_omp, control_input_msgs, robots_dog_msgs, gnss_driver]
+  driver_ws: [nav_bridge_core, nav_bridge, nav_bridge_x30, livox_ros_driver2, ndt_omp, control_input_msgs, robots_dog_msgs, gnss_driver]
   algor_ws: [faster_lio, gridmapper, local_planner, multi_map_nav, smac_straight_planner]
 package_cmake_args: {}

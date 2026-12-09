@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,7 +15,8 @@ from unittest.mock import patch
 SPEC = importlib.util.spec_from_file_location(
     'package_navigation', Path(__file__).resolve().parents[1] / 'scripts/package_navigation.py')
 release = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(release)
+with patch.object(sys, 'path', [str(Path(SPEC.origin).parent), *sys.path]):
+    SPEC.loader.exec_module(release)
 
 
 class Packaging(unittest.TestCase):
@@ -371,17 +373,25 @@ class Packaging(unittest.TestCase):
 
     def make_driver_deb(self, root, architecture='amd64'):
         release.configure_component('driver')
-        release.SOURCES.update({n: None for n in release.EMBEDDED_SOURCES})
         prefix = root / 'install'
         for name in release.SOURCES:
             release.write(prefix / 'share/ament_index/resource_index/packages' / name, '')
-            (root / 'sources' / name).mkdir(parents=True, exist_ok=True)
+            release.package_source(root / 'sources', name).mkdir(parents=True, exist_ok=True)
         for name in release.NATIVE:
             (root / 'native-src' / name).mkdir(parents=True, exist_ok=True)
+        path = prefix / 'lib/nav_bridge_core/nav_bridge_node'
+        release.write(path, '#!/bin/sh\nexit 0\n')
+        path.chmod(0o755)
+        release.write(prefix / 'share/nav_bridge/launch/nav_bridge.launch.py', '# launch\n')
+        release.write(prefix / 'share/nav_bridge/config/nav_bridge.yaml', '{}')
+        release.write(prefix / 'share/nav_bridge_cyvet/config/cyvet_cyclonedds.xml', '<CycloneDDS/>')
         for model in ('x30', 'd1_max', 'cyvet', 'tank', 'r750'):
-            path = prefix / f'lib/nav_bridge/{model}_nav_bridge_node'
-            release.write(path, '#!/bin/sh\nexit 0\n')
-            path.chmod(0o755)
+            package = f'nav_bridge_{model}'
+            release.write(prefix / f'lib/lib{package}_backend.so', 'plugin')
+            release.write(prefix / f'share/{package}/config/{model}_params.yaml', '{}')
+            release.write(prefix / f'share/{package}/plugins.xml', '<library/>')
+            release.write(prefix / f'share/ament_index/resource_index/nav_bridge_core__pluginlib__plugin/{package}',
+                          f'share/{package}/plugins.xml')
         release.write(prefix / 'local_setup.bash', '# underlay\n')
         release.write(prefix / 'include/inspection_interfaces/example.hpp', '// interface\n')
         release.write(prefix / 'vendor/lib/cmake/GTSAM/GTSAMConfig.cmake', '# gtsam\n')
@@ -399,6 +409,10 @@ class Packaging(unittest.TestCase):
                 self.assertIn('/include/inspection_interfaces/example.hpp', contents)
                 self.assertIn('/vendor/lib/cmake/GTSAM/GTSAMConfig.cmake', contents)
                 self.assertIn('/vendor/lib/libgtsam.a', contents)
+                self.assertIn('/lib/nav_bridge_core/nav_bridge_node', contents)
+                self.assertIn('/lib/libnav_bridge_r750_backend.so', contents)
+                self.assertIn('/share/nav_bridge_cyvet/config/cyvet_params.yaml', contents)
+                self.assertIn('/share/nav_bridge/launch/nav_bridge.launch.py', contents)
                 self.assertNotIn('resource_index/packages/local_planner', contents)
                 deps = subprocess.check_output(['dpkg-deb', '-f', deb, 'Depends'], text=True)
                 for value in release.ARM64_RUNTIME_DEPENDS + ['ros-jazzy-navigation2', 'ros-jazzy-grid-map']:
@@ -646,11 +660,11 @@ class Packaging(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn(message, result.stderr)
 
-    def test_driver_build_enables_every_backend_and_embedded_packages(self):
+    def test_driver_build_selects_core_all_plugins_and_vendor_packages(self):
         release.configure_component('driver')
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            packages = set(release.SOURCES) | release.EMBEDDED_SOURCES.keys()
+            packages = set(release.SOURCES)
             manifest = {'architecture': 'amd64', 'builder_image': 'test',
                         'packages': {n: {'sha256': n} for n in packages}}
             release.write(root / 'inputs.json', json.dumps(manifest))
@@ -663,33 +677,50 @@ class Packaging(unittest.TestCase):
                 release.inside(args)
             native.assert_called_once()
             command = run.call_args.args[0]
-            for flag in release.NAV_BRIDGE_OPTIONS:
-                self.assertIn(flag, command)
-            self.assertIn('uniubi', command)
-            self.assertIn('uniubi_motion_client', command)
+            selected = command[command.index('--packages-select') + 1:command.index('--build-base')]
+            self.assertEqual(set(selected), packages)
+            self.assertTrue({'nav_bridge_core', 'nav_bridge_x30', 'nav_bridge_d1_max',
+                             'nav_bridge_cyvet', 'nav_bridge_tank', 'nav_bridge_r750',
+                             'uniubi', 'uniubi_motion_client'} <= set(selected))
+            self.assertFalse(any(str(arg).startswith('-DNAV_BRIDGE_BUILD_') for arg in command))
             self.assertNotIn('local_planner', command)
 
-    def test_embedded_bridge_sources_add_dependencies_and_remove_stale_files(self):
+    def test_bridge_monorepo_has_one_snapshot_and_native_dependencies(self):
         release.configure_component('driver')
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            bridge = root / 'sources/nav_bridge'
-            release.write(bridge / 'package.xml', '<package><name>nav_bridge</name></package>')
-            for name, relative in release.EMBEDDED_SOURCES.items():
-                release.write(bridge / 'third_party/uniubi' / relative / 'package.xml',
-                              f'<package><name>{name}</name></package>')
-            release.write(bridge / 'third_party/uniubi/uniubi_robot_msgs/idl/MotorState.idl', 'idl')
-            release.write(root / 'sources/uniubi/obsolete.txt', 'old')
-            manifest = {'packages': {'nav_bridge': {'sha256': 'bridge', 'commit': 'abc'}}}
-            release.prepare_bridge_sources(root, manifest)
-            self.assertFalse((root / 'sources/uniubi/obsolete.txt').exists())
-            self.assertTrue((root / 'sources/idl/MotorState.idl').exists())
-            tree = release.ET.parse(bridge / 'package.xml').getroot()
-            self.assertEqual({v.text for v in tree.findall('depend')}, set(release.EMBEDDED_SOURCES))
-            before = manifest['packages']['uniubi']['sha256']
-            release.write(bridge / 'third_party/uniubi/uniubi_robot_msgs/idl/MotorState.idl', 'changed')
-            release.prepare_bridge_sources(root, manifest)
-            self.assertNotEqual(before, manifest['packages']['uniubi']['sha256'])
+            paths = release.COMPONENT_CONFIG['driver']['package_paths']
+
+            def fetched(url, tag, checkout, env):
+                subprocess.run(['git', 'init', '-q', checkout], check=True)
+                names = paths if checkout.name == 'nav_bridge' else {checkout.name: '.'}
+                for name, relative in names.items():
+                    deps = '<depend>uniubi</depend><depend>uniubi_motion_client</depend>' if name == 'nav_bridge_cyvet' else ''
+                    release.write(checkout / relative / 'package.xml',
+                                  f'<package><name>{name}</name>{deps}</package>')
+                return {'commit': 'abc'}
+
+            legacy = root / 'sources/uniubi/obsolete.txt'
+            release.write(legacy, 'old')
+            args = type('Arguments', (), dict(package_only=False, select=None))()
+            release.reset_removed_package_cache(root, args)
+            self.assertFalse(legacy.exists())
+            manifest = {'packages': {}}
+            with patch.object(release, 'fetch_source', side_effect=fetched) as fetch:
+                release.prepare_package_sources(root, manifest, 'v0.3.5', {})
+                bridge_fetches = [call for call in fetch.call_args_list if call.args[0].endswith('/nav_bridge.git')]
+                self.assertEqual(len(bridge_fetches), 1)
+                self.assertEqual(set(manifest['packages']), set(release.SOURCES))
+                self.assertEqual(release.selected_packages(['uniubi'], root / 'sources'),
+                                 ['nav_bridge_cyvet', 'uniubi'])
+                self.assertFalse((root / 'sources/uniubi').exists())
+                before = manifest['packages']['uniubi']['sha256']
+                core = manifest['packages']['nav_bridge_core']['sha256']
+                release.write(root / 'repositories/nav_bridge/nav_bridge_cyvet/third_party/uniubi'
+                              '/uniubi_robot_msgs/idl/MotorState.idl', 'changed')
+                release.prepare_package_sources(root, manifest, 'v0.3.5', {})
+                self.assertNotEqual(before, manifest['packages']['uniubi']['sha256'])
+                self.assertEqual(core, manifest['packages']['nav_bridge_core']['sha256'])
 
     def test_changed_driver_blocks_selected_navigation_rebuild(self):
         with tempfile.TemporaryDirectory() as temp:

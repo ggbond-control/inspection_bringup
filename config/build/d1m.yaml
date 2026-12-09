@@ -3,11 +3,4 @@ rmw_implementation: rmw_zenoh_cpp
 underlays:
   - "${WORKSPACE_ROOT}/zenoh_ws/install/local_setup.bash"
 required_packages:
-  driver_ws: [nav_bridge, livox_ros_driver2, ndt_omp, control_input_msgs, robots_dog_msgs, gnss_driver]
-package_cmake_args:
-  nav_bridge:
-    - -DNAV_BRIDGE_BUILD_D1_MAX=ON
-    - -DNAV_BRIDGE_BUILD_X30=OFF
-    - -DNAV_BRIDGE_BUILD_CYVET=OFF
-    - -DNAV_BRIDGE_BUILD_TANK=OFF
-    - -DNAV_BRIDGE_BUILD_R750=OFF
+  driver_ws: [nav_bridge_core, nav_bridge, nav_bridge_d1_max, livox_ros_driver2, ndt_omp, control_input_msgs, robots_dog_msgs, gnss_driver]
