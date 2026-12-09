@@ -19,6 +19,7 @@ from launch_ros.utilities import evaluate_parameters, normalize_parameters
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import bringup_config as cfg
+from inspection_bringup.launch_helpers import nav_builder, nav_readiness
 
 
 def load(name, path):
@@ -224,8 +225,8 @@ class LaunchConfiguration(unittest.TestCase):
             return DeclareLaunchArgument('mock_' + package, default_value='')
 
         context = context_for(navigation, **overrides)
-        with patch.object(navigation, 'include_package_launch', side_effect=include), \
-                patch.object(navigation, 'wait_for_nodes_action',
+        with patch.object(nav_builder, 'include_package_launch', side_effect=include), \
+                patch.object(nav_readiness, 'wait_for_nodes_action',
                              wraps=navigation.wait_for_nodes_action) as wait:
             actions = navigation.build_navigation_actions(context, config)
         ready = next(call for call in wait.call_args_list if call.args[0] == 'gnss')
@@ -373,7 +374,7 @@ class LaunchConfiguration(unittest.TestCase):
                     captured[package] = launch_arguments or {}
                     return DeclareLaunchArgument('mock_' + package, default_value='')
                 config['bringup']['sequence'] = ['nav_bridge', 'acquire_control']
-                with patch.object(navigation, 'include_package_launch', side_effect=include):
+                with patch.object(nav_builder, 'include_package_launch', side_effect=include):
                     navigation.build_navigation_actions(context_for(navigation), config, use_launch_overrides=False)
                 self.assertEqual(captured['nav_bridge']['robot_type'], model)
                 self.assertEqual(captured['nav_bridge']['params_file'], config['nav_bridge']['config'])
@@ -427,7 +428,7 @@ class LaunchConfiguration(unittest.TestCase):
             captured[package] = launch_arguments or {}
             return DeclareLaunchArgument('mock_' + package, default_value='')
 
-        with patch.object(navigation, 'include_package_launch', side_effect=include):
+        with patch.object(nav_builder, 'include_package_launch', side_effect=include):
             navigation.launch_setup(context)
         self.assertEqual(Path(captured['faster_lio']['config']).resolve(), custom)
         self.assertTrue(Path(captured['faster_lio']['config']).is_absolute())
@@ -449,7 +450,7 @@ class LaunchConfiguration(unittest.TestCase):
             return DeclareLaunchArgument('mock_' + package, default_value='')
 
         context = context_for(navigation)
-        with patch.object(navigation, 'include_package_launch', side_effect=include):
+        with patch.object(nav_builder, 'include_package_launch', side_effect=include):
             navigation.build_navigation_actions(context, config, use_launch_overrides=False)
         self.assertEqual(captured['nav_bridge'][1]['robot_type'], 'd1m')
         self.assertEqual(captured['nav_bridge'][1]['params_file'], str(external))
@@ -722,7 +723,7 @@ class LaunchConfiguration(unittest.TestCase):
                 captured[package] = launch_arguments or {}
                 return DeclareLaunchArgument('mock_' + package, default_value='')
 
-            with patch.object(navigation, 'include_package_launch', side_effect=include):
+            with patch.object(nav_builder, 'include_package_launch', side_effect=include):
                 navigation.launch_setup(context)
             self.assertEqual(captured['local_planner']['obstacle_snapshot_enabled'],
                              str(bool(enabled)).lower())
@@ -733,7 +734,7 @@ class LaunchConfiguration(unittest.TestCase):
             self.robot['navigation'] = {'bringup': {'start_mode': 'immediate',
                                                     'wait_for_readiness': False}}
             self.write_robot()
-            with patch.object(navigation, 'include_package_launch',
+            with patch.object(nav_builder, 'include_package_launch',
                               wraps=navigation.include_package_launch) as include:
                 navigation.launch_setup(context_for(navigation))
             planner = next(c for c in include.call_args_list if c.args[0] == 'local_planner')
