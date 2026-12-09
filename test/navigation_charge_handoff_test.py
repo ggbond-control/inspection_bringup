@@ -28,7 +28,8 @@ from std_srvs.srv import Trigger
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('navigation_supervisor', ROOT / 'scripts/navigation_supervisor.py')
 supervisor = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(supervisor)
+with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
+    spec.loader.exec_module(supervisor)
 
 
 class InitialPose(unittest.TestCase):

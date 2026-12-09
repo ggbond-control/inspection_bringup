@@ -20,7 +20,7 @@ class TankBuildProfile(unittest.TestCase):
     def test_chassis_profiles_select_explicit_backends(self):
         spec = importlib.util.spec_from_file_location('navigation_build', BRINGUP_DIR / 'scripts/navigation_build.py')
         import sys
-        with patch.object(sys, 'path', [str(BRINGUP_DIR / 'scripts'), *sys.path]):
+        with patch.object(sys, 'path', [str(BRINGUP_DIR / 'tools'), *sys.path]):
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
         chassis = {'tank': 'tank', 'r750': 'r750', 'x30': 'x30',
@@ -43,9 +43,9 @@ class TankBuildProfile(unittest.TestCase):
 
 def navigation_support(bringup, setup):
     for name in ('navigation_build.py', 'update_repositories.py'):
-        source = (BRINGUP_DIR / 'scripts' / name).read_text()
+        source = (BRINGUP_DIR / 'tools' / name).read_text()
         source = source.replace('/opt/ros/jazzy/setup.bash', str(setup))
-        (bringup / 'scripts' / name).write_text(source)
+        (bringup / 'tools' / name).write_text(source)
     directory = bringup / 'config/build'
     directory.mkdir(parents=True, exist_ok=True)
     (directory / 'navigation.yaml').write_text(json.dumps({
@@ -69,14 +69,14 @@ class BuildScriptsTest(unittest.TestCase):
         self.addCleanup(self.temp_dir.cleanup)
         self.root = Path(self.temp_dir.name)
         self.bringup = self.root / 'task_ws/src/inspection_bringup'
-        (self.bringup / 'scripts').mkdir(parents=True)
+        (self.bringup / 'tools').mkdir(parents=True)
         (self.bringup / 'config').mkdir()
         self.setup_file = self.root / 'setup.bash'
         self.setup_file.write_text('# Isolated test underlay.\n')
         for name in SCRIPTS:
-            source = (BRINGUP_DIR / 'scripts' / name).read_text()
+            source = (BRINGUP_DIR / 'tools' / name).read_text()
             source = source.replace('/opt/ros/jazzy/setup.bash', str(self.setup_file))
-            (self.bringup / 'scripts' / name).write_text(source)
+            (self.bringup / 'tools' / name).write_text(source)
         navigation_support(self.bringup, self.setup_file)
         (self.bringup / 'config/inspection_deps.repos').write_text('repositories: {}\n')
         repositories = {}
@@ -164,7 +164,7 @@ elif name == 'ros2':
         self.log.unlink(missing_ok=True)
         if fresh:
             shutil.rmtree(self.root / 'driver_ws/third_party/install', ignore_errors=True)
-        args = ['bash', str(self.bringup / 'scripts' / script),
+        args = ['bash', str(self.bringup / 'tools' / script),
                 '--build-only', '--no-branch-check']
         if script == 'build_navigation.sh':
             args += ['--workspace-root', str(self.root),
@@ -434,7 +434,7 @@ elif name == 'ros2':
         data['repositories']['task_ws/src/inspection_interfaces'] = {'type': 'git', 'url': 'unused'}
         manifest.write_text(json.dumps(data))
         result = subprocess.run([
-            'bash', str(self.bringup / 'scripts' / SCRIPTS[1]), '--workspace-root', str(self.root),
+            'bash', str(self.bringup / 'tools' / SCRIPTS[1]), '--workspace-root', str(self.root),
             '--select', 'driver_ws_package', 'inspection_interfaces'],
             env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -459,7 +459,7 @@ elif name == 'ros2':
             }
         }))
         result = subprocess.run(
-            ['bash', str(self.bringup / 'scripts' / SCRIPTS[0]),
+            ['bash', str(self.bringup / 'tools' / SCRIPTS[0]),
              '--no-branch-check', '--select', 'inspection_task_hub', 'alarm_manager',
              '--select=inspection_task_hub'],
             env=self.env, capture_output=True, text=True)
@@ -492,7 +492,7 @@ elif name == 'ros2':
         (source / 'package.xml').write_text('<package><name>inspection_interfaces</name></package>')
         env = dict(self.env, NAV_WORKSPACE_ROOT=str(self.root),
                    AMENT_PREFIX_PATH='/stale/overlay', RMW_IMPLEMENTATION='rmw_missing_cpp')
-        result = subprocess.run(['bash', str(self.bringup / 'scripts' / SCRIPTS[1]),
+        result = subprocess.run(['bash', str(self.bringup / 'tools' / SCRIPTS[1]),
                                  '--build-only', '--no-branch-check'],
                                 env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -560,13 +560,13 @@ class RepositoryUpdatesTest(unittest.TestCase):
         self.counter += 1
         root = self.root / str(self.counter)
         bringup = root / 'task_ws/src/inspection_bringup'
-        (bringup / 'scripts').mkdir(parents=True)
+        (bringup / 'tools').mkdir(parents=True)
         setup = root / 'setup.bash'
         setup.write_text('# local test\n')
         for name in (*SCRIPTS, 'update_repositories.py'):
-            source = (BRINGUP_DIR / 'scripts' / name).read_text()
+            source = (BRINGUP_DIR / 'tools' / name).read_text()
             source = source.replace('/opt/ros/jazzy/setup.bash', f'"{setup}"')
-            (bringup / 'scripts' / name).write_text(source)
+            (bringup / 'tools' / name).write_text(source)
         navigation_support(bringup, setup)
         remote = root / 'remote.git'
         remote.mkdir()
@@ -594,7 +594,7 @@ class RepositoryUpdatesTest(unittest.TestCase):
         manifest = root / 'deps.repos'
         manifest.write_text(json.dumps({'repositories': {
             relative: {'type': 'git', 'url': 'file://' + str(remote), 'version': 'main'}}}))
-        command = ['bash', str(bringup / 'scripts' / script), '--repos-file', str(manifest), *extra]
+        command = ['bash', str(bringup / 'tools' / script), '--repos-file', str(manifest), *extra]
         return root, seed, repo, manifest, command
 
     def upstream_commit(self, seed, text='remote update\n'):
@@ -820,7 +820,7 @@ class RepositoryUpdatesTest(unittest.TestCase):
         cooperation = script == 'build_cooperation.sh'
         root, seed, repo, manifest, command = self.fixture('build_inspection.sh' if cooperation else script)
         if cooperation:
-            command = ['bash', str(BRINGUP_DIR / 'scripts' / script),
+            command = ['bash', str(BRINGUP_DIR / 'tools' / script),
                        '--workspace-root', str(root / 'task_ws'),
                        '--task-workspace', str(root / 'other_task_ws'), '--repos-file', str(manifest)]
         data = json.loads(manifest.read_text())
@@ -966,7 +966,7 @@ class RepositoryUpdatesTest(unittest.TestCase):
                 root, seed, repo, manifest, command = self.fixture(
                     'build_inspection.sh' if script == 'build_cooperation.sh' else script)
                 if script == 'build_cooperation.sh':
-                    command = ['bash', str(BRINGUP_DIR / 'scripts' / script),
+                    command = ['bash', str(BRINGUP_DIR / 'tools' / script),
                                '--workspace-root', str(root / 'task_ws'),
                                '--task-workspace', str(root / 'other_task_ws'),
                                '--repos-file', str(manifest)]

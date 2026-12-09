@@ -1,8 +1,7 @@
 # Control Debian Packages
 
 Run commands from the inspection_bringup repository root. Packaging documentation
-belongs here; `NAV_README.md` is not changed. Dockerfile:
-[navigation/Dockerfile](navigation/Dockerfile).
+belongs here. See the [build image Dockerfile](navigation/Dockerfile).
 
 Build natively on Ubuntu 24.04 / ROS Jazzy, on amd64 or arm64. Architecture is
 detected automatically; run on an ARM board for ARM64 artifacts. Sources come

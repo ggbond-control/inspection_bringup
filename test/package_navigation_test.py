@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location(
-    'package_navigation', Path(__file__).resolve().parents[1] / 'scripts/package_navigation.py')
+    'package_navigation', Path(__file__).resolve().parents[1] / 'packaging/package_navigation.py')
 release = importlib.util.module_from_spec(SPEC)
 with patch.object(sys, 'path', [str(Path(SPEC.origin).parent), *sys.path]):
     SPEC.loader.exec_module(release)

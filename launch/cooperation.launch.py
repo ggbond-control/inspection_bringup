@@ -1,15 +1,11 @@
 """Run only cooperation, selected exclusively by the device configuration."""
 
-import os
-import sys
-
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts")))
-from bringup_config import load_config
-from cooperation import launch_actions
+from inspection_bringup.config_loader import load_config
+from inspection_bringup.cooperation import launch_actions
 
 
 def launch_setup(context):

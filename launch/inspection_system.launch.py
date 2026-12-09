@@ -1,5 +1,4 @@
 import os
-import sys
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -16,10 +15,9 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts")))
-from bringup_config import file_path, load_config as load_bringup_config
-from device_description import device_status_snapshot
-from cooperation import launch_actions as cooperation_actions, validate as validate_cooperation
+from inspection_bringup.config_loader import file_path, load_config as load_bringup_config
+from inspection_bringup.device_description import device_status_snapshot
+from inspection_bringup.cooperation import launch_actions as cooperation_actions, validate as validate_cooperation
 
 
 def load_system_config(path):

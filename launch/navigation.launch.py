@@ -2,10 +2,11 @@ import copy
 import hashlib
 import os
 from pathlib import Path
-import sys
 import time
 
 import yaml
+
+from ament_index_python.packages import get_package_prefix
 
 from launch import LaunchDescription
 from launch.actions import (
@@ -26,8 +27,7 @@ from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.substitutions import FindPackageShare
 from launch_ros.utilities.to_parameters_list import is_node_name_matched
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts")))
-from bringup_config import (
+from inspection_bringup.config_loader import (
     apply_module_switches, default_config_dir,
     load_config as load_bringup_config, resolve_files, write_snapshot,
 )
@@ -151,16 +151,19 @@ def default_navigate_config_path():
     return str(default_config_dir() / "navigate.yaml")
 
 
+def runtime_script_path(name):
+    source = Path(__file__).absolute().parents[1] / "runtime" / name
+    if source.is_file():
+        return str(source)
+    return str(Path(get_package_prefix("inspection_bringup")) / "lib" / "inspection_bringup" / name)
+
+
 def readiness_script_path():
-    return os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..", "scripts", "wait_for_ready.py")
-    )
+    return runtime_script_path("wait_for_ready.py")
 
 
 def supervisor_script_path():
-    return os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..", "scripts", "navigation_supervisor.py")
-    )
+    return runtime_script_path("navigation_supervisor.py")
 
 
 def navigation_state_dir(config_path):

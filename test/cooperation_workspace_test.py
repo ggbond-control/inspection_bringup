@@ -245,9 +245,8 @@ class CooperationWorkspace(unittest.TestCase):
         output = Path(result.stdout.strip())
         self.addCleanup(shutil.rmtree, output)
         install.mkdir()
-        for name in ('bringup_config.py', 'cooperation.py', 'cooperation_workspace.py',
-                     'device_description.py', 'check_cooperation.py'):
-            shutil.copy(ROOT / 'scripts' / name, install / name)
+        shutil.copytree(ROOT / 'inspection_bringup', install / 'inspection_bringup')
+        shutil.copy(output / 'wrappers/check_cooperation.py', install)
         command = ['python3', str(install / 'check_cooperation.py'), '--workspace', str(self.coop),
                    '--task-workspace', str(self.task)]
         check = subprocess.run(command, env=self.env, capture_output=True, text=True)
@@ -317,11 +316,11 @@ class CooperationWorkspace(unittest.TestCase):
     def test_service_install_uninstall_only_changes_selected_service(self):
         # Real file operations in a private deployment; never call host sudo/systemctl.
         package = self.root / 'bringup'
-        for directory in ('scripts', 'systemd'):
+        for directory in ('ops', 'runtime', 'systemd', 'inspection_bringup'):
             shutil.copytree(ROOT / directory, package / directory)
         unit_dir, install = self.root / 'units', self.root / 'installed'
         unit_dir.mkdir()
-        script = package / 'scripts/manage_inspection_services.sh'
+        script = package / 'ops/manage_inspection_services.sh'
         script.write_text(script.read_text().replace(
             'SYSTEMD_DIR="/etc/systemd/system"', 'SYSTEMD_DIR=' + shlex.quote(str(unit_dir))))
         services = cfg.read_yaml(self.config / 'services.yaml')

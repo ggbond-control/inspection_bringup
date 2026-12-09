@@ -2,13 +2,53 @@ cmake_minimum_required(VERSION 3.8)
 project(inspection_bringup)
 
 find_package(ament_cmake REQUIRED)
+find_package(ament_cmake_python REQUIRED)
+# ament uses the same staging path for copies and symlinks.
+set(_python_stage "${CMAKE_CURRENT_BINARY_DIR}/ament_cmake_python/${PROJECT_NAME}/${PROJECT_NAME}")
+if(IS_SYMLINK "${_python_stage}")
+  if(NOT AMENT_CMAKE_SYMLINK_INSTALL)
+    file(REMOVE "${_python_stage}")
+  endif()
+elseif(AMENT_CMAKE_SYMLINK_INSTALL AND IS_DIRECTORY "${_python_stage}")
+  file(REMOVE_RECURSE "${_python_stage}")
+endif()
+ament_python_install_package(${PROJECT_NAME})
 
 install(DIRECTORY
   config
   launch
-  scripts
   systemd
   DESTINATION share/${PROJECT_NAME}
+  PATTERN "__pycache__" EXCLUDE
+)
+
+install(PROGRAMS
+  runtime/check_cooperation.py
+  runtime/navigation_supervisor.py
+  runtime/wait_for_ready.py
+  runtime/wait_for_system_ready.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+install(FILES
+  runtime/cooperation.py
+  runtime/localization_health.py
+  runtime/process_shutdown.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+configure_file(ops/python_package.sh ops/python_package.sh @ONLY)
+install(FILES
+  "${CMAKE_CURRENT_BINARY_DIR}/ops/python_package.sh"
+  DESTINATION share/${PROJECT_NAME}/ops
+)
+install(PROGRAMS
+  ops/manage_inspection_services.sh
+  ops/start_inspection_tmux.sh
+  DESTINATION share/${PROJECT_NAME}/ops
+)
+install(PROGRAMS
+  scripts/manage_inspection_services.sh
+  scripts/start_inspection_tmux.sh
+  DESTINATION share/${PROJECT_NAME}/scripts
 )
 
 if(BUILD_TESTING)

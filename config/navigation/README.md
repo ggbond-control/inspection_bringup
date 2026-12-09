@@ -100,7 +100,7 @@ lidar 健康门限默认与本文件重定位的匹配质量门限一致（400/2
 沿用型号层和 robot.yaml 的 parameters 覆盖。
 local_planner 子 launch 将合并文件同时传给三个节点；门控包内
 navigation_safety.yaml 仅提供后备默认值。编辑单机参数后重启相关导航进程。
-不同模块的超时仍各自生效，配置示例及含义见 CONFIGURATION.md 的“安全停车参数”。
+不同模块的超时仍各自生效，配置示例及含义见 [配置与多机器人部署](../../docs/CONFIGURATION.md) 的“安全停车参数”。
 
 | ROS 包 | 子模块提交 | 公共基线来源 |
 | --- | --- | --- |

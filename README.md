@@ -4,8 +4,21 @@ Unified bringup launch files for the inspection task system.
 
 For multiple robots, keep shared defaults in `config/*.yaml`, model differences
 in `config/models/<model>/`, and machine identity/overrides in the Git-ignored
-`config/robot.yaml`. See [配置与多机器人部署](CONFIGURATION.md) for examples,
+`config/robot.yaml`. See [配置与多机器人部署](docs/CONFIGURATION.md) for examples,
 path resolution, and compatibility with standalone configuration files.
+
+## Documentation
+
+- [配置与多机器人部署](docs/CONFIGURATION.md)
+- [Navigation bringup](docs/NAV_README.md)
+- [D1M-A 导航构建改造与验证](docs/D1M_A_NAVIGATION_BUILD_VALIDATION.md)
+- [Debian packaging](packaging/README.md)
+- [实机与历史配置快照](store/README.md)
+- [重构基线与外部路径引用](docs/BRINGUP_REFACTOR_BASELINE.md)
+
+## Repository layout
+
+`inspection_bringup/` provides the Python configuration library. `launch/`, `runtime/`, and `ops/` contain the launch entry points, runtime helpers, and device operations. Build and repository utilities are in `tools/`, and Debian packaging is in `packaging/`. The source checkout keeps the existing `scripts/` entry points for compatibility.
 
 ## Build
 
