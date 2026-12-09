@@ -1,1 +1,0 @@
-../tools/navigation_build.py

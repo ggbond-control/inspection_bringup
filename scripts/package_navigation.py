@@ -1,1 +1,0 @@
-../packaging/package_navigation.py

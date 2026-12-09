@@ -12,8 +12,8 @@ import yaml
 from config_fixtures import package_environment, package_prefix
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import bringup_config as cfg
+sys.path.insert(0, str(ROOT))
+from inspection_bringup import config_loader as cfg
 
 D1M_CAPABILITY = {
     'tracking_mode': 'turn_feasible',

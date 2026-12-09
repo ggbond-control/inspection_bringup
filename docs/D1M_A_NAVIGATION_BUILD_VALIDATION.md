@@ -26,8 +26,8 @@ X30、Cyvet 尚无专属构建配置。全新 nav_bridge CMake 配置默认 X30 
 
 ```bash
 python3 test/build_scripts_test.py
-bash -n scripts/build_navigation.sh
-python3 -m py_compile scripts/navigation_build.py scripts/update_repositories.py
+bash -n tools/build_navigation.sh
+python3 -m py_compile tools/navigation_build.py tools/update_repositories.py
 git diff --check
 ```
 
@@ -42,7 +42,7 @@ git diff --check
 ```bash
 env -i HOME=/home/cat USER=cat PATH=/usr/bin:/bin \
   bash --noprofile --norc \
-  /home/cat/Workspace/task_ws/src/inspection_bringup/scripts/build_navigation.sh \
+  /home/cat/Workspace/task_ws/src/inspection_bringup/tools/build_navigation.sh \
   --output-root /home/cat/tmp/navigation_build_validation_20261022
 ```
 
@@ -79,14 +79,14 @@ env -i HOME=/home/cat USER=cat PATH=/usr/bin:/bin \
 
 ```bash
 # 日常构建，无必填附加参数
-~/Workspace/task_ws/src/inspection_bringup/scripts/build_navigation.sh
+~/Workspace/task_ws/src/inspection_bringup/tools/build_navigation.sh
 
 # 查看计划 / 预检
-~/Workspace/task_ws/src/inspection_bringup/scripts/build_navigation.sh --plan
-~/Workspace/task_ws/src/inspection_bringup/scripts/build_navigation.sh --check
+~/Workspace/task_ws/src/inspection_bringup/tools/build_navigation.sh --plan
+~/Workspace/task_ws/src/inspection_bringup/tools/build_navigation.sh --check
 
 # 仅在明确需要重编 GTSAM 时使用
-~/Workspace/task_ws/src/inspection_bringup/scripts/build_navigation.sh --rebuild-gtsam
+~/Workspace/task_ws/src/inspection_bringup/tools/build_navigation.sh --rebuild-gtsam
 ```
 
 本次实机构建基于 D1M-A 当前各仓库源码，包含已有 dev 分支和 GNSS 配置修改。独立输出构建验证的是不依赖旧 ROS 安装产物；不等同于已验证所有远端 jazzy 分支的全新 clone 组合。发布前应以成功构建记录的 commit 集合建立固定版本清单。

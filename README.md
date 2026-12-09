@@ -18,13 +18,13 @@ path resolution, and compatibility with standalone configuration files.
 
 ## Repository layout
 
-`inspection_bringup/` provides the Python configuration library. `launch/`, `runtime/`, and `ops/` contain the launch entry points, runtime helpers, and device operations. Build and repository utilities are in `tools/`, and Debian packaging is in `packaging/`. The source checkout keeps the existing `scripts/` entry points for compatibility.
+`inspection_bringup/` provides the Python configuration library. `launch/`, `runtime/`, and `ops/` contain the launch entry points, runtime helpers, and device operations. Build and repository utilities are in `tools/`, and Debian packaging is in `packaging/`.
 
 ## Build
 
 ```bash
 cd ~/task_ws
-src/inspection_bringup/scripts/build_inspection.sh
+src/inspection_bringup/tools/build_inspection.sh
 source install/setup.zsh
 ```
 
@@ -43,12 +43,12 @@ The task dependency manifest selects `dev-task-refactor` for both
 run:
 
 ```bash
-src/inspection_bringup/scripts/build_inspection.sh --checkout dev-task-refactor \
+src/inspection_bringup/tools/build_inspection.sh --checkout dev-task-refactor \
   --repo inspection_task_hub --repo inspection_task_plugins
 ```
 
 The navigation dependency manifest fetches the `nav_bridge` repository.
-`scripts/build_navigation.sh` selects the core, launch and chassis plugin
+`tools/build_navigation.sh` selects the core, launch and chassis plugin
 packages for the configured model.
 
 All CMake packages are explicitly built in Release mode. Packages are built one
@@ -56,8 +56,8 @@ at a time, with one build job per package by default (`-j1`). Increase jobs with
 each package when needed; packages still run sequentially:
 
 ```bash
-src/inspection_bringup/scripts/build_inspection.sh -j4
-src/inspection_bringup/scripts/build_inspection.sh -j 4
+src/inspection_bringup/tools/build_inspection.sh -j4
+src/inspection_bringup/tools/build_inspection.sh -j 4
 ```
 
 `--jobs 4` and `--jobs=4` are also supported. `BUILD_JOBS=4` remains supported as
@@ -77,7 +77,7 @@ Managed repository branches are printed by default before build:
 Remote update checks are opt-in because they fetch upstream refs:
 
 ```bash
-src/inspection_bringup/scripts/build_inspection.sh --check-updates
+src/inspection_bringup/tools/build_inspection.sh --check-updates
 ```
 
 Example output:
@@ -90,7 +90,7 @@ Example output:
 To run ordinary `git pull` in each managed repository before building, run:
 
 ```bash
-src/inspection_bringup/scripts/build_inspection.sh --update-current-branch
+src/inspection_bringup/tools/build_inspection.sh --update-current-branch
 ```
 
 The update uses the repository's own upstream and Git settings, including
@@ -102,7 +102,7 @@ already have been updated. Fix the Git error and rerun. Detached checkouts at
 an explicitly manifest-pinned tag are kept unchanged. To update without building:
 
 ```bash
-src/inspection_bringup/scripts/build_inspection.sh --update-only
+src/inspection_bringup/tools/build_inspection.sh --update-only
 ```
 
 `--update-only --repo NAME_OR_PATH` pulls the current branch of each selected
@@ -110,7 +110,7 @@ repository using its Git configuration. Missing selected repositories are
 cloned first unless you pass `--build-only`.
 
 ```bash
-src/inspection_bringup/scripts/build_inspection.sh --update-only --repo alarm_manager
+src/inspection_bringup/tools/build_inspection.sh --update-only --repo alarm_manager
 ```
 
 `build_inspection.sh`, `build_navigation.sh`, and `build_cooperation.sh` support
@@ -119,25 +119,25 @@ fast-forward synchronization. Run a separate command to build afterward.
 
 ```bash
 # Switch to existing remote dev branches and exit (no merge into existing branches).
-src/inspection_bringup/scripts/build_inspection.sh --checkout dev
+src/inspection_bringup/tools/build_inspection.sh --checkout dev
 
 # Switch repositories that publish a project-specific branch.
-src/inspection_bringup/scripts/build_inspection.sh --checkout dev-global-replan
+src/inspection_bringup/tools/build_inspection.sh --checkout dev-global-replan
 
 # Switch to each repository's main branch, fast-forward, then exit.
-src/inspection_bringup/scripts/build_navigation.sh --checkout main --update-current-branch
+src/inspection_bringup/tools/build_navigation.sh --checkout main --update-current-branch
 
 # Switch and fast-forward only; do not build.
-src/inspection_bringup/scripts/build_inspection.sh --checkout dev --update-only
+src/inspection_bringup/tools/build_inspection.sh --checkout dev --update-only
 
 # Switch and fast-forward only alarm_manager.
-src/inspection_bringup/scripts/build_inspection.sh --checkout dev --repo alarm_manager --update-only
+src/inspection_bringup/tools/build_inspection.sh --checkout dev --repo alarm_manager --update-only
 
 # Select a remote explicitly; existing repositories must have this remote configured.
-src/inspection_bringup/scripts/build_navigation.sh --checkout main --remote gitlab --update-only
+src/inspection_bringup/tools/build_navigation.sh --checkout main --remote gitlab --update-only
 
 # Build separately when ready.
-src/inspection_bringup/scripts/build_navigation.sh
+src/inspection_bringup/tools/build_navigation.sh
 ```
 
 Checkout rules (only repositories in the selected `.repos` file are managed;
@@ -205,9 +205,9 @@ preserved. With `--checkout`, pruning follows the branch switch. With just an
 update option, pruning runs before `git pull`.
 
 ```bash
-src/inspection_bringup/scripts/build_inspection.sh --prune-branches
-src/inspection_bringup/scripts/build_inspection.sh --prune-branches --repo alarm_manager
-src/inspection_bringup/scripts/build_inspection.sh --checkout main --prune-branches --repo alarm_manager
+src/inspection_bringup/tools/build_inspection.sh --prune-branches
+src/inspection_bringup/tools/build_inspection.sh --prune-branches --repo alarm_manager
+src/inspection_bringup/tools/build_inspection.sh --checkout main --prune-branches --repo alarm_manager
 ```
 
 If `git pull` fails because the current upstream was deleted, the second command
@@ -231,16 +231,16 @@ needed. The build helper only recognizes the final `dev` name.
 Disable the branch status output when needed:
 
 ```bash
-src/inspection_bringup/scripts/build_inspection.sh --no-branch-check
+src/inspection_bringup/tools/build_inspection.sh --no-branch-check
 ```
 
 Useful variants:
 
 ```bash
-src/inspection_bringup/scripts/build_inspection.sh --fetch-only
-src/inspection_bringup/scripts/build_inspection.sh --fetch-only --check-updates
-src/inspection_bringup/scripts/build_inspection.sh --build-only inspection_bringup
-src/inspection_bringup/scripts/build_inspection.sh --rosdep inspection_bringup
+src/inspection_bringup/tools/build_inspection.sh --fetch-only
+src/inspection_bringup/tools/build_inspection.sh --fetch-only --check-updates
+src/inspection_bringup/tools/build_inspection.sh --build-only inspection_bringup
+src/inspection_bringup/tools/build_inspection.sh --rosdep inspection_bringup
 ```
 
 ## Start All Modules
@@ -341,8 +341,8 @@ Build task_ws first, then cooperation_ws:
 
 ```bash
 cd /home/cat/Workspace/task_ws
-src/inspection_bringup/scripts/build_inspection.sh -j4
-src/inspection_bringup/scripts/build_cooperation.sh -j4
+src/inspection_bringup/tools/build_inspection.sh -j4
+src/inspection_bringup/tools/build_cooperation.sh -j4
 ```
 
 The cooperation builder fetches/builds all ten device packages (four `coordination_robot_*` and six `swarm_*`) by default.
@@ -359,9 +359,9 @@ add more packages. Use `--plan` to preview the command or `--check` to validate
 package discovery, build tools, and the task_ws interface underlay.
 
 ```bash
-src/inspection_bringup/scripts/build_cooperation.sh --select swarm_protocol swarm_consensus -j4
-src/inspection_bringup/scripts/build_cooperation.sh --select coordination_robot_planner --check
-src/inspection_bringup/scripts/build_cooperation.sh --checkout main --repo coordination_robot_planner --update-only
+src/inspection_bringup/tools/build_cooperation.sh --select swarm_protocol swarm_consensus -j4
+src/inspection_bringup/tools/build_cooperation.sh --select coordination_robot_planner --check
+src/inspection_bringup/tools/build_cooperation.sh --checkout main --repo coordination_robot_planner --update-only
 ```
 
 Use `--workspace-root` and `--task-workspace` for nonstandard locations. Build
@@ -379,23 +379,23 @@ cooperation nodes. Do not migrate data from running processes.
 
 ```bash
 cd /home/cat/Workspace/task_ws
-src/inspection_bringup/scripts/manage_inspection_services.sh stop system
+src/inspection_bringup/ops/manage_inspection_services.sh stop system
 
 # Preview; no changes.
-python3 src/inspection_bringup/scripts/cooperation_workspace.py migrate \
+python3 src/inspection_bringup/tools/cooperation_workspace.py migrate \
   --task-workspace /home/cat/Workspace/task_ws \
   --workspace /home/cat/Workspace/cooperation_ws --robot-id X30-A
 
 # After checking the preview and ending/resetting the fleet round:
-python3 src/inspection_bringup/scripts/cooperation_workspace.py migrate \
+python3 src/inspection_bringup/tools/cooperation_workspace.py migrate \
   --task-workspace /home/cat/Workspace/task_ws \
   --workspace /home/cat/Workspace/cooperation_ws --robot-id X30-A \
   --apply --tasks-stopped
 
-src/inspection_bringup/scripts/build_inspection.sh -j4
-src/inspection_bringup/scripts/build_cooperation.sh -j4
-src/inspection_bringup/scripts/manage_inspection_services.sh install system
-src/inspection_bringup/scripts/manage_inspection_services.sh restart system
+src/inspection_bringup/tools/build_inspection.sh -j4
+src/inspection_bringup/tools/build_cooperation.sh -j4
+src/inspection_bringup/ops/manage_inspection_services.sh install system
+src/inspection_bringup/ops/manage_inspection_services.sh restart system
 ```
 
 The migration preserves `.git`, local edits, Agent history and persistent election
@@ -451,7 +451,7 @@ platform and algorithm transport share the original `platform` window. Cooperati
 runs once in a separate `cooperation` window when its configured mode is enabled:
 
 ```bash
-src/inspection_bringup/scripts/start_inspection_tmux.sh
+src/inspection_bringup/ops/start_inspection_tmux.sh
 ```
 
 Each enabled module gets its own window, for example `task_hub`, `gimbal`,
@@ -461,10 +461,10 @@ launch files, so the normal launch-based startup remains unchanged.
 Useful options:
 
 ```bash
-src/inspection_bringup/scripts/start_inspection_tmux.sh --dry-run
-src/inspection_bringup/scripts/start_inspection_tmux.sh --no-attach
-src/inspection_bringup/scripts/start_inspection_tmux.sh --kill-existing
-src/inspection_bringup/scripts/start_inspection_tmux.sh --session inspection_debug
+src/inspection_bringup/ops/start_inspection_tmux.sh --dry-run
+src/inspection_bringup/ops/start_inspection_tmux.sh --no-attach
+src/inspection_bringup/ops/start_inspection_tmux.sh --kill-existing
+src/inspection_bringup/ops/start_inspection_tmux.sh --session inspection_debug
 ```
 
 Attach later with:
@@ -513,9 +513,9 @@ those setup files so local GTSAM and Livox-SDK2 libraries installed under
 Install the services after the workspace has been built on the endpoint:
 
 ```bash
-src/inspection_bringup/scripts/manage_inspection_services.sh install
-src/inspection_bringup/scripts/manage_inspection_services.sh enable
-src/inspection_bringup/scripts/manage_inspection_services.sh start
+src/inspection_bringup/ops/manage_inspection_services.sh install
+src/inspection_bringup/ops/manage_inspection_services.sh enable
+src/inspection_bringup/ops/manage_inspection_services.sh start
 ```
 
 The management script first tries sudo with the default endpoint password from
@@ -550,21 +550,21 @@ local underlays (as in the existing FHZN-A configuration).
 Useful commands:
 
 ```bash
-src/inspection_bringup/scripts/manage_inspection_services.sh status
-src/inspection_bringup/scripts/manage_inspection_services.sh install hardware
-src/inspection_bringup/scripts/manage_inspection_services.sh uninstall hardware
-src/inspection_bringup/scripts/manage_inspection_services.sh restart navigation
-src/inspection_bringup/scripts/manage_inspection_services.sh restart hardware
-src/inspection_bringup/scripts/manage_inspection_services.sh restart system
-src/inspection_bringup/scripts/manage_inspection_services.sh enable hardware
-src/inspection_bringup/scripts/manage_inspection_services.sh disable hardware
-src/inspection_bringup/scripts/manage_inspection_services.sh logs navigation
-src/inspection_bringup/scripts/manage_inspection_services.sh logs hardware
-src/inspection_bringup/scripts/manage_inspection_services.sh logs system
-src/inspection_bringup/scripts/manage_inspection_services.sh restart cooperation
-src/inspection_bringup/scripts/manage_inspection_services.sh status cooperation
-src/inspection_bringup/scripts/manage_inspection_services.sh logs cooperation
-src/inspection_bringup/scripts/manage_inspection_services.sh uninstall
+src/inspection_bringup/ops/manage_inspection_services.sh status
+src/inspection_bringup/ops/manage_inspection_services.sh install hardware
+src/inspection_bringup/ops/manage_inspection_services.sh uninstall hardware
+src/inspection_bringup/ops/manage_inspection_services.sh restart navigation
+src/inspection_bringup/ops/manage_inspection_services.sh restart hardware
+src/inspection_bringup/ops/manage_inspection_services.sh restart system
+src/inspection_bringup/ops/manage_inspection_services.sh enable hardware
+src/inspection_bringup/ops/manage_inspection_services.sh disable hardware
+src/inspection_bringup/ops/manage_inspection_services.sh logs navigation
+src/inspection_bringup/ops/manage_inspection_services.sh logs hardware
+src/inspection_bringup/ops/manage_inspection_services.sh logs system
+src/inspection_bringup/ops/manage_inspection_services.sh restart cooperation
+src/inspection_bringup/ops/manage_inspection_services.sh status cooperation
+src/inspection_bringup/ops/manage_inspection_services.sh logs cooperation
+src/inspection_bringup/ops/manage_inspection_services.sh uninstall
 ```
 
 ## Extension Pattern

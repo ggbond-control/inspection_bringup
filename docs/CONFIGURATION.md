@@ -224,8 +224,8 @@ ros2 launch inspection_bringup inspection_system.launch.py \
   system_config_path:="$PWD/config/system.yaml"
 ros2 launch inspection_bringup navigation.launch.py \
   navigate_config_path:="$PWD/config/navigate.yaml"
-scripts/start_inspection_tmux.sh --config "$PWD/config/system.yaml" --dry-run
-scripts/manage_inspection_services.sh --config "$PWD/config/services.yaml" render
+ops/start_inspection_tmux.sh --config "$PWD/config/system.yaml" --dry-run
+ops/manage_inspection_services.sh --config "$PWD/config/services.yaml" render
 ```
 
 即使显式传入的是公共默认 YAML 路径，也按独立配置处理。
@@ -553,7 +553,7 @@ global_planner 的文件入口统一为 config，launch 覆盖参数为 global_c
 
 ## 配置根目录与文件路径
 
-所有入口共用 `scripts/bringup_config.py`，根目录按以下规则确定：
+所有入口共用 `inspection_bringup/config_loader.py`，根目录按以下规则确定：
 
 1. 设置 `INSPECTION_CONFIG_DIR` 时使用该目录。
 2. 否则使用当前 ROS 环境选中的 `inspection_bringup` 的配置目录。
@@ -564,7 +564,7 @@ global_planner 的文件入口统一为 config，launch 覆盖参数为 global_c
 查看实际根目录：
 
 ```bash
-python3 scripts/bringup_config.py root
+python3 -m inspection_bringup.config_loader root
 ```
 
 需要固定到当前源码目录时，可让所有入口统一使用：
@@ -669,8 +669,8 @@ services 中显式指定的 `navigate_config_path`、`system_config_path` 属于
 ## systemd 与 tmux
 
 ```bash
-scripts/start_inspection_tmux.sh --dry-run
-scripts/manage_inspection_services.sh render
+ops/start_inspection_tmux.sh --dry-run
+ops/manage_inspection_services.sh render
 ```
 
 机器人模式下，service 管理脚本移除公共 services 配置中继承的两个固定 YAML
@@ -681,7 +681,7 @@ scripts/manage_inspection_services.sh render
 只取 cooperation.mode，不新增命令行模式开关。tmux 内部使用
 inspection_modules.launch.py 启动单机模块、cooperation.launch.py 启动协同；
 原 inspection_system.launch.py 继续作为 systemd 的完整系统入口。
-协同节点构造集中在新增 scripts/cooperation.py，单机节点仍使用原有构造逻辑。
+协同节点由 `inspection_bringup/cooperation.py` 组装，单机节点沿用原有构造逻辑。
 
 单机 service 差异示例：
 
@@ -726,7 +726,7 @@ hardware 与 system/navigation 一样按 `service.setup_paths` 顺序加载工�
 
 管理脚本会显示每个服务动作的耗时。`restart navigation` 返回表示 systemd
 已经重新启动服务；service 模式下还需要后续导航启动请求，才会加载地图和启动
-导航子模块。本次退出策略更新需要重新执行 `scripts/manage_inspection_services.sh install`。
+导航子模块。本次退出策略更新需要重新执行 `ops/manage_inspection_services.sh install`。
 
 ## 本地验证
 

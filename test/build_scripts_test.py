@@ -18,7 +18,7 @@ SCRIPTS = ('build_inspection.sh', 'build_navigation.sh')
 
 class TankBuildProfile(unittest.TestCase):
     def test_chassis_profiles_select_explicit_backends(self):
-        spec = importlib.util.spec_from_file_location('navigation_build', BRINGUP_DIR / 'scripts/navigation_build.py')
+        spec = importlib.util.spec_from_file_location('navigation_build', BRINGUP_DIR / 'tools/navigation_build.py')
         import sys
         with patch.object(sys, 'path', [str(BRINGUP_DIR / 'tools'), *sys.path]):
             module = importlib.util.module_from_spec(spec)

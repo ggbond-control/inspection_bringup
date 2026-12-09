@@ -15,9 +15,9 @@ from unittest.mock import patch
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import bringup_config as cfg
-import cooperation_workspace as workspace
+sys.path.insert(0, str(ROOT))
+from inspection_bringup import config_loader as cfg
+from tools import cooperation_workspace as workspace
 
 
 class CooperationWorkspace(unittest.TestCase):
@@ -38,7 +38,7 @@ class CooperationWorkspace(unittest.TestCase):
         (self.config / 'robot.yaml').write_text(yaml.safe_dump(self.robot))
 
     def command(self, *args):
-        return subprocess.run([sys.executable, str(ROOT / 'scripts/cooperation_workspace.py'), *args,
+        return subprocess.run([sys.executable, str(ROOT / 'tools/cooperation_workspace.py'), *args,
                                '--workspace', str(self.coop), '--task-workspace', str(self.task)],
                               env=self.env, capture_output=True, text=True)
 
@@ -57,7 +57,7 @@ class CooperationWorkspace(unittest.TestCase):
         self.robot['system']['cooperation']['mode'] = 'disabled'
         self.save_robot()
         env = {k: v for k, v in self.env.items() if k not in ('AMENT_PREFIX_PATH', 'PYTHONPATH')}
-        args = [sys.executable, str(ROOT / 'scripts/check_cooperation.py'),
+        args = [sys.executable, str(ROOT / 'runtime/check_cooperation.py'),
                 '--workspace', str(self.coop), '--task-workspace', str(self.task)]
         result = subprocess.run(args, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 1, result.stderr)
@@ -95,14 +95,14 @@ class CooperationWorkspace(unittest.TestCase):
         prefix = self.root / 'deb/cooperation'
         prefix.mkdir(parents=True)
         (prefix / 'local_setup.bash').write_text('# installed deb overlay\n')
-        args = [sys.executable, str(ROOT / 'scripts/check_cooperation.py'),
+        args = [sys.executable, str(ROOT / 'runtime/check_cooperation.py'),
                 '--workspace', str(self.coop), '--task-workspace', str(self.task),
                 '--install-prefix', str(prefix)]
         result = subprocess.run(args, env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.robot['services'] = {'cooperation': {'install_prefix': str(prefix)}}
         self.save_robot()
-        result = subprocess.run(['bash', str(ROOT / 'scripts/manage_inspection_services.sh'), 'render'],
+        result = subprocess.run(['bash', str(ROOT / 'ops/manage_inspection_services.sh'), 'render'],
                                 env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         output = Path(result.stdout.strip())
@@ -209,7 +209,7 @@ class CooperationWorkspace(unittest.TestCase):
         packages = [name for name in workspace.PACKAGES if name.startswith('coordination_')]
         manifest.write_text(yaml.safe_dump({'repositories': {f'src/{name}': {
             'type': 'git', 'url': str(remote), 'main_branch': 'main'} for name in packages}}))
-        command = ['bash', str(ROOT / 'scripts/build_cooperation.sh'), '--workspace-root', str(self.coop),
+        command = ['bash', str(ROOT / 'tools/build_cooperation.sh'), '--workspace-root', str(self.coop),
                    '--task-workspace', str(self.task), '--repos-file', str(manifest), '--no-branch-check']
         result = subprocess.run([*command, '--fetch-only'], env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -240,7 +240,7 @@ class CooperationWorkspace(unittest.TestCase):
         (self.config / 'services.yaml').write_text(yaml.safe_dump(services))
         self.robot['system']['cooperation']['mode'] = 'disabled'
         self.save_robot()
-        result = subprocess.run(['bash', str(ROOT / 'scripts/manage_inspection_services.sh'), 'render'],
+        result = subprocess.run(['bash', str(ROOT / 'ops/manage_inspection_services.sh'), 'render'],
                                 env=self.env, text=True, capture_output=True, check=True)
         output = Path(result.stdout.strip())
         self.addCleanup(shutil.rmtree, output)
@@ -278,7 +278,7 @@ class CooperationWorkspace(unittest.TestCase):
                 self.assertEqual(params['report_root'], str(root.parent / 'reports'))
 
     def test_swarm_start_checks_unmigrated_state(self):
-        from cooperation import check_swarm_runtime
+        from inspection_bringup.cooperation import check_swarm_runtime
 
         runtime = self.coop / 'src/swarm_mission_coordinator/runtime'
         old = self.coop / 'src/swarm_consensus/runtime'
@@ -292,7 +292,7 @@ class CooperationWorkspace(unittest.TestCase):
         check_swarm_runtime(settings, self.coop)
 
     def test_service_units_ordering_and_separate_overlay(self):
-        result = subprocess.run(['bash', str(ROOT / 'scripts/manage_inspection_services.sh'), 'render'],
+        result = subprocess.run(['bash', str(ROOT / 'ops/manage_inspection_services.sh'), 'render'],
                                 env=self.env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         output = Path(result.stdout.strip())
@@ -392,7 +392,7 @@ class CooperationWorkspace(unittest.TestCase):
                                   ('start', ['stop', 'start'])):
             with self.subTest(failure=failure):
                 calls.write_text('')
-                result = subprocess.run(['bash', str(ROOT / 'scripts/manage_inspection_services.sh'),
+                result = subprocess.run(['bash', str(ROOT / 'ops/manage_inspection_services.sh'),
                     'restart', 'system'], env=dict(env, FAIL_ACTION=failure),
                     capture_output=True, text=True, timeout=15)
                 self.assertEqual(result.returncode, 7 if failure else 0, result.stdout + result.stderr)
@@ -422,7 +422,7 @@ class CooperationWorkspace(unittest.TestCase):
                            f'Path({str(log)!r}).write_text(json.dumps(dict(args=sys.argv[1:], cwd=os.getcwd(), ament=os.environ.get("AMENT_PREFIX_PATH"), py=os.environ.get("PYTHONPATH"))))\n')
         builder.chmod(0o755)
         env = dict(self.env, PATH=str(bin_dir) + ':' + os.environ['PATH'], PYTHONPATH='/stale/cooperation', AMENT_PREFIX_PATH='/stale/task')
-        entrypoint = ['bash', str(ROOT / 'scripts/build_cooperation.sh'),
+        entrypoint = ['bash', str(ROOT / 'tools/build_cooperation.sh'),
                       '--workspace-root', str(self.coop), '--task-workspace', str(self.task), '-j2']
         result = subprocess.run([*entrypoint, '--build-only', '--no-branch-check'], env=env,
                                 capture_output=True, text=True)

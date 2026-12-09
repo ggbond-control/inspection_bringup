@@ -17,8 +17,8 @@ from launch.utilities import perform_substitutions
 from launch_ros.utilities import evaluate_parameters, normalize_parameters
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import bringup_config as cfg
+sys.path.insert(0, str(ROOT))
+from inspection_bringup import config_loader as cfg
 from inspection_bringup.launch_helpers import nav_builder, nav_readiness
 
 
@@ -35,7 +35,8 @@ system = load('system_launch', 'launch/inspection_system.launch.py')
 modules = load('modules_launch', 'launch/inspection_modules.launch.py')
 cooperation = load('cooperation_launch', 'launch/cooperation.launch.py')
 platform = load('platform_launch', 'launch/platform_bridge.launch.py')
-supervisor = load('navigation_supervisor', 'scripts/navigation_supervisor.py')
+with patch.object(sys, 'path', [str(ROOT / 'runtime'), *sys.path]):
+    supervisor = load('navigation_supervisor', 'runtime/navigation_supervisor.py')
 
 
 def context_for(module, **overrides):
@@ -531,7 +532,7 @@ class LaunchConfiguration(unittest.TestCase):
         self.assertFalse(names & {'cooperation_mode', 'swarm_config_path', 'enable_mission_execution_agent'})
 
     def test_coordination_uses_new_packages_and_preserves_ros_identities(self):
-        from cooperation import launch_actions
+        from inspection_bringup.cooperation import launch_actions
         from launch_ros.actions import Node
 
         self.robot['system']['cooperation'] = {'mode': 'coordination'}
@@ -816,7 +817,7 @@ class LaunchConfiguration(unittest.TestCase):
 
     def test_all_tmux_generated_arguments_are_declared(self):
         output = __import__('subprocess').run(
-            ['bash', str(ROOT / 'scripts/start_inspection_tmux.sh'), '--dry-run'],
+            ['bash', str(ROOT / 'ops/start_inspection_tmux.sh'), '--dry-run'],
             capture_output=True, text=True, check=True).stdout
         mapping = {'inspection_modules.launch.py': modules, 'sensors.launch.py': sensors,
                    'cooperation.launch.py': cooperation}

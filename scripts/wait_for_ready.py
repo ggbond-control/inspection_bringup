@@ -1,1 +1,0 @@
-../runtime/wait_for_ready.py

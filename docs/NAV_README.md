@@ -193,8 +193,8 @@ sudo apt install -y libcurl4-openssl-dev libjsoncpp-dev pkg-config
 `nav_bridge_tank` alongside the shared drivers. Check and build with:
 
 ```bash
-scripts/build_navigation.sh --model tank --plan
-scripts/build_navigation.sh --model tank
+tools/build_navigation.sh --model tank --plan
+tools/build_navigation.sh --model tank
 ```
 
 This remains the normal navigation build, not a bridge-only build. Model selection
@@ -227,7 +227,7 @@ bringup control action requires stand to succeed.
 Daily navigation builds use one command, with no required path or middleware flags:
 
 ```bash
-~/Workspace/task_ws/src/inspection_bringup/scripts/build_navigation.sh
+~/Workspace/task_ws/src/inspection_bringup/tools/build_navigation.sh
 ```
 
 The helper reads `config/build/navigation.yaml`, then `config/build/<model>.yaml`
@@ -263,10 +263,10 @@ discovers `uniubi` and `uniubi_motion_client` inside
 build both vendor packages before `nav_bridge_cyvet`.
 
 ```bash
-~/Workspace/task_ws/src/inspection_bringup/scripts/build_navigation.sh -j4
+~/Workspace/task_ws/src/inspection_bringup/tools/build_navigation.sh -j4
 
 # Rebuild the Cyvet plugin and its vendor packages with the core already installed.
-~/Workspace/task_ws/src/inspection_bringup/scripts/build_navigation.sh \
+~/Workspace/task_ws/src/inspection_bringup/tools/build_navigation.sh \
   --select uniubi uniubi_motion_client nav_bridge_cyvet -j4
 
 source /opt/ros/jazzy/setup.bash
@@ -295,35 +295,35 @@ configuration; those checks do not compile GTSAM.
 
 ```bash
 # Inspect the resolved paths, repositories, middleware and build stages.
-scripts/build_navigation.sh --plan
+tools/build_navigation.sh --plan
 
 # Check existing sources, middleware/system dependencies and library inputs.
 # Does not fetch, update or compile. Missing sources must be fetched first.
-scripts/build_navigation.sh --check
+tools/build_navigation.sh --check
 
 # Incrementally rebuild selected managed packages (package.xml names, not repo names).
 # Reuse installed dependencies; no fetch, interface/dependency builds or native rebuilds.
-scripts/build_navigation.sh --select local_planner
-scripts/build_navigation.sh --select faster_lio gridmapper local_planner -j2
-scripts/build_navigation.sh --select nav_bridge_tank --model tank
+tools/build_navigation.sh --select local_planner
+tools/build_navigation.sh --select faster_lio gridmapper local_planner -j2
+tools/build_navigation.sh --select nav_bridge_tank --model tank
 
 # Inspect selection or check package/source/installed-underlay paths without building.
-scripts/build_navigation.sh --select local_planner --plan
-scripts/build_navigation.sh --select local_planner --check
+tools/build_navigation.sh --select local_planner --plan
+tools/build_navigation.sh --select local_planner --check
 
 # Explicitly rebuild GTSAM, or both third-party projects.
-scripts/build_navigation.sh --rebuild-gtsam
-scripts/build_navigation.sh --rebuild-third-party
+tools/build_navigation.sh --rebuild-gtsam
+tools/build_navigation.sh --rebuild-third-party
 
 # Validate with separate build/install/log directories, reusing third-party libs.
-scripts/build_navigation.sh --output-root ~/tmp/navigation-validation
+tools/build_navigation.sh --output-root ~/tmp/navigation-validation
 
 # Increase per-package jobs; packages still run sequentially, Release by default.
-scripts/build_navigation.sh -j2
+tools/build_navigation.sh -j2
 
 # Alternate layout, or an externally maintained inspection_interfaces underlay.
-scripts/build_navigation.sh --workspace-root /workspaces/robot
-scripts/build_navigation.sh --interface-underlay /workspaces/common/install/local_setup.bash
+tools/build_navigation.sh --workspace-root /workspaces/robot
+tools/build_navigation.sh --interface-underlay /workspaces/common/install/local_setup.bash
 ```
 
 `BUILD_JOBS` supplies the job default; `-j`/`--jobs` takes precedence. The default
@@ -349,7 +349,7 @@ artifacts; package-level dependency resolution happens during CMake configuratio
 It cannot be combined with repository fetch/update/checkout or native rebuild modes.
 Without `--select`, the original full build flow is unchanged.
 
-`scripts/build_navigation.sh --select nav_bridge` expands to the nav_bridge-related
+`tools/build_navigation.sh --select nav_bridge` expands to the nav_bridge-related
 packages listed in the selected model's `required_packages.driver_ws` configuration.
 The model comes from `robot.yaml` or can be overridden with `--model`.
 
@@ -359,9 +359,9 @@ without building; `--build-only` skips cloning. Existing sources are never
 updated implicitly. Use these explicit update operations:
 
 ```bash
-scripts/build_navigation.sh --update-current-branch
-scripts/build_navigation.sh --update-only
-scripts/build_navigation.sh --check-updates
+tools/build_navigation.sh --update-current-branch
+tools/build_navigation.sh --update-only
+tools/build_navigation.sh --check-updates
 ```
 
 Updates use ordinary `git pull` on the current branch and honor local Git
@@ -387,7 +387,7 @@ resulting overlays in order. The following example uses D1M/Zenoh; for other
 models, use the middleware and underlays printed by the build helper:
 
 ```bash
-~/Workspace/task_ws/src/inspection_bringup/scripts/build_navigation.sh
+~/Workspace/task_ws/src/inspection_bringup/tools/build_navigation.sh
 
 source /opt/ros/jazzy/setup.bash
 # D1M uses Zenoh; other models use their configured middleware.
@@ -785,7 +785,7 @@ support in `navigation.launch.py`.
 ## Readiness Wait
 
 When `bringup.start_mode` is `service`, `navigation.launch.py` starts a
-persistent `scripts/navigation_supervisor.py` service. For every accepted
+persistent `runtime/navigation_supervisor.py` service. For every accepted
 `bringup.start_service` call, the supervisor applies matching `SetParameters`
 overrides and uses independently managed immediate-mode workers: one base
 localization worker (`nav_bridge`, Livox, SLAM) and one worker per navigation
@@ -871,18 +871,18 @@ manual or external-service intervention before faster_lio can return to
 The readiness helper is:
 
 ```bash
-scripts/wait_for_ready.py
+runtime/wait_for_ready.py
 ```
 
 It has subcommands for the supported readiness checks:
 
 ```bash
-python3 scripts/wait_for_ready.py topics --name livox --timeout 10.0 /livox/lidar
-python3 scripts/wait_for_ready.py topics --name battery --timeout 10.0 /battery/level
-python3 scripts/wait_for_ready.py charge_precheck --charge-executor-exit-service /inspection_charge_executor/undock --charge-exit-timeout 300.0
-python3 scripts/wait_for_ready.py trigger --name acquire_control --service /nav_bridge_node/stand --timeout 30.0
-python3 scripts/wait_for_ready.py trigger --name release_control --service /nav_bridge_node/release_control --timeout 5.0
-python3 scripts/wait_for_ready.py localization-init --status-topic /localization_init_status --timeout 0.0 --release-control-on-blocked
+python3 runtime/wait_for_ready.py topics --name livox --timeout 10.0 /livox/lidar
+python3 runtime/wait_for_ready.py topics --name battery --timeout 10.0 /battery/level
+python3 runtime/wait_for_ready.py charge_precheck --charge-executor-exit-service /inspection_charge_executor/undock --charge-exit-timeout 300.0
+python3 runtime/wait_for_ready.py trigger --name acquire_control --service /nav_bridge_node/stand --timeout 30.0
+python3 runtime/wait_for_ready.py trigger --name release_control --service /nav_bridge_node/release_control --timeout 5.0
+python3 runtime/wait_for_ready.py localization-init --status-topic /localization_init_status --timeout 0.0 --release-control-on-blocked
 ```
 
 Use the `topics` subcommand for other modules when node existence is not enough

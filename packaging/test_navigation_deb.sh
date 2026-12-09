@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $# -lt 1 || ! -f "$1" ]]; then
-  echo "Usage: bash scripts/test_navigation_deb.sh DRIVER_DEB [NAVIGATION_DEB|TASK_DEB|COOPERATION_DEB ...]" >&2
+  echo "Usage: bash packaging/test_navigation_deb.sh DRIVER_DEB [NAVIGATION_DEB|TASK_DEB|COOPERATION_DEB ...]" >&2
   exit 2
 fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -45,11 +45,6 @@ install(PROGRAMS
   ops/start_inspection_tmux.sh
   DESTINATION share/${PROJECT_NAME}/ops
 )
-install(PROGRAMS
-  scripts/manage_inspection_services.sh
-  scripts/start_inspection_tmux.sh
-  DESTINATION share/${PROJECT_NAME}/scripts
-)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_test REQUIRED)

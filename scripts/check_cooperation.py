@@ -1,1 +1,0 @@
-../runtime/check_cooperation.py

@@ -77,7 +77,7 @@ Build cooperation alone with the same remote tag selection and incremental cache
 behavior as other components (no task/navigation source build is required):
 
 ```bash
-bash scripts/package.sh --component cooperation --version 0.3.11 --tag v0.3.11 \
+bash packaging/package.sh --component cooperation --version 0.3.11 --tag v0.3.11 \
   --driver-deb ~/.cache/inspection-navigation-deb/amd64/driver/dist/control-driver_0.3.11_amd64.deb -j2
 ```
 
@@ -162,13 +162,13 @@ Build all four components in driver, navigation, task, cooperation order (`--com
 is the default). The generated driver deb becomes each consumer's build underlay:
 
 ```bash
-bash scripts/package.sh --version 0.3.5 --tag v0.3.5 -j1
+bash packaging/package.sh --version 0.3.5 --tag v0.3.5 -j1
 ```
 
 Build driver only, including every bridge backend:
 
 ```bash
-bash scripts/package.sh --component driver \
+bash packaging/package.sh --component driver \
   --version 0.3.5 --tag v0.3.5 -j2
 ```
 
@@ -176,7 +176,7 @@ Build navigation alone against an existing driver deb. Driver sources are not
 fetched or compiled, and the host need not have that deb installed:
 
 ```bash
-bash scripts/package.sh --component navigation \
+bash packaging/package.sh --component navigation \
   --version 0.4.2 --tag v0.4.2 \
   --driver-deb ~/.cache/inspection-navigation-deb/amd64/driver/dist/control-driver_0.3.5_amd64.deb \
   --driver-min-version 0.3.5 --driver-max-version 0.4.0 -j2
@@ -185,7 +185,7 @@ bash scripts/package.sh --component navigation \
 Give the four components independent versions and source tags:
 
 ```bash
-bash scripts/package.sh --component all \
+bash packaging/package.sh --component all \
   --driver-version 0.3.5 --driver-tag v0.3.5 \
   --navigation-version 0.4.2 --navigation-tag v0.4.2 \
   --task-version 0.2.0 --task-tag v0.2.0 \
@@ -197,7 +197,7 @@ Build the task component independently. The catalog selects
 the release manifest. Other task repositories follow the requested tag policy.
 
 ```bash
-bash scripts/package.sh --component task --version 0.3.11 --tag v0.3.11 \
+bash packaging/package.sh --component task --version 0.3.11 --tag v0.3.11 \
   --driver-deb ~/.cache/inspection-navigation-deb/amd64/driver/dist/control-driver_0.3.11_amd64.deb \
   --driver-min-version 0.3.11 --driver-max-version 0.4.0 -j2
 ```
@@ -210,18 +210,18 @@ After an initial complete component build, rebuild selected ROS packages and
 their consumers within that component:
 
 ```bash
-bash scripts/package.sh --component navigation \
+bash packaging/package.sh --component navigation \
   --version 0.4.2-1 --tag v0.4.2 --select local_planner \
   --driver-deb ~/.cache/inspection-navigation-deb/amd64/driver/dist/control-driver_0.3.5_amd64.deb -j2
 
-bash scripts/package.sh --component driver \
+bash packaging/package.sh --component driver \
   --version 0.3.5-1 --tag v0.3.5 --select nav_bridge -j2
 ```
 
 Repackage a successful build without fetching or compiling:
 
 ```bash
-bash scripts/package.sh --component navigation \
+bash packaging/package.sh --component navigation \
   --version 0.4.2-2 --package-only
 ```
 
@@ -359,7 +359,7 @@ Existing images are reused until explicitly rebuilt. To apply the mirror change
 using the existing cache root:
 
 ```bash
-bash scripts/package.sh --version 0.3.5 --tag v0.3.5 \
+bash packaging/package.sh --version 0.3.5 --tag v0.3.5 \
   --rebuild-image -j1
 ```
 
@@ -411,11 +411,11 @@ by selecting compatible releases or updating the business package separately.
 Run isolated installation/runtime/removal checks on a matching-architecture host:
 
 ```bash
-bash scripts/test_navigation_deb.sh DRIVER_DEB
-bash scripts/test_navigation_deb.sh DRIVER_DEB NAVIGATION_DEB
-bash scripts/test_navigation_deb.sh DRIVER_DEB NAVIGATION_DEB NEWER_NAVIGATION_DEB
-bash scripts/test_navigation_deb.sh DRIVER_DEB TASK_DEB
-bash scripts/test_navigation_deb.sh DRIVER_DEB NAVIGATION_DEB TASK_DEB
+bash packaging/test_navigation_deb.sh DRIVER_DEB
+bash packaging/test_navigation_deb.sh DRIVER_DEB NAVIGATION_DEB
+bash packaging/test_navigation_deb.sh DRIVER_DEB NAVIGATION_DEB NEWER_NAVIGATION_DEB
+bash packaging/test_navigation_deb.sh DRIVER_DEB TASK_DEB
+bash packaging/test_navigation_deb.sh DRIVER_DEB NAVIGATION_DEB TASK_DEB
 ```
 
 Arguments after DRIVER_DEB are installed and checked sequentially, allowing

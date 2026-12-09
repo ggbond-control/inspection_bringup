@@ -15,11 +15,11 @@ os.environ['ROS_DOMAIN_ID'] = '198'
 os.environ['ROS_AUTOMATIC_DISCOVERY_RANGE'] = 'LOCALHOST'
 os.environ['RMW_IMPLEMENTATION'] = 'rmw_fastrtps_cpp'
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'runtime'))
 from process_shutdown import group_alive, stop_processes
 import rclpy
 from rclpy.executors import SingleThreadedExecutor
-spec = importlib.util.spec_from_file_location('shutdown_supervisor', ROOT / 'scripts/navigation_supervisor.py')
+spec = importlib.util.spec_from_file_location('shutdown_supervisor', ROOT / 'runtime/navigation_supervisor.py')
 supervisor = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(supervisor)
 
@@ -165,7 +165,7 @@ while True:time.sleep(.1)
         process = self.launch(f'''import sys,subprocess,time
 from pathlib import Path
 from types import SimpleNamespace
-sys.path.insert(0,{str(ROOT / 'scripts')!r})
+sys.path.insert(0,{str(ROOT / 'runtime')!r})
 import navigation_supervisor as s
 Original=s.NavigationSupervisor
 class Supervisor(Original):
@@ -208,7 +208,7 @@ while True:time.sleep(.1)
         config = self.directory / 'services.yaml'
         config.write_text(json.dumps({'service': {'setup_paths': [str(setup)]}, 'hardware': {
             'processes': [{'name': 'mock', 'command': str(agent)}]}}))
-        rendered = subprocess.run(['bash', str(ROOT / 'scripts/manage_inspection_services.sh'),
+        rendered = subprocess.run(['bash', str(ROOT / 'ops/manage_inspection_services.sh'),
             '--config', str(config), 'render'], capture_output=True, text=True, check=True)
         import shutil
         output = Path(rendered.stdout.strip())
@@ -236,7 +236,7 @@ class SystemReadiness(unittest.TestCase):
         config.write('modules:\n  task_hub: ' + str(enabled).lower() + '\n')
         config.close()
         self.addCleanup(Path(config.name).unlink)
-        process = subprocess.Popen([sys.executable, str(ROOT / 'scripts/wait_for_system_ready.py'),
+        process = subprocess.Popen([sys.executable, str(ROOT / 'runtime/wait_for_system_ready.py'),
             '--config', config.name, '--timeout', str(timeout)],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         def cleanup():
@@ -306,7 +306,7 @@ class NodeReadiness(unittest.TestCase):
         publisher.publish(initial)
         with tempfile.TemporaryDirectory(prefix='global-startup-') as directory:
             detail = Path(directory) / 'failure.yaml'
-            process = subprocess.Popen([sys.executable, str(ROOT / 'scripts/wait_for_ready.py'),
+            process = subprocess.Popen([sys.executable, str(ROOT / 'runtime/wait_for_ready.py'),
                 'health', '--topic', '/startup_test/global_health', '--name', 'global_planner',
                 '--timeout', str(budget), '--failure-detail', str(detail)],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -364,7 +364,7 @@ class NodeReadiness(unittest.TestCase):
         observer = rclpy.create_node('cancel_readiness_observer')
         try:
             for signum in (signal.SIGINT, signal.SIGTERM):
-                process = subprocess.Popen([sys.executable, str(ROOT / 'scripts/wait_for_ready.py'),
+                process = subprocess.Popen([sys.executable, str(ROOT / 'runtime/wait_for_ready.py'),
                     'nodes', '/shutdown_test/missing', '--timeout', '0'],
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                 try:
@@ -397,7 +397,7 @@ class NodeReadiness(unittest.TestCase):
         try:
             for nodes, expected in [('/shutdown_test/shutdown_readiness_mock', 0),
                                     ('/shutdown_test/missing', 1)]:
-                result = subprocess.run([sys.executable, str(ROOT / 'scripts/wait_for_ready.py'),
+                result = subprocess.run([sys.executable, str(ROOT / 'runtime/wait_for_ready.py'),
                     'nodes', nodes, '--timeout', '2', '--name', 'shutdown_test'],
                     capture_output=True, text=True, timeout=8)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)

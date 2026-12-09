@@ -12,8 +12,8 @@ import yaml
 from config_fixtures import package_environment, package_prefix
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import bringup_config as cfg
+sys.path.insert(0, str(ROOT))
+from inspection_bringup import config_loader as cfg
 
 GUARD_DEFAULTS = {
     'frequency': 50.0, 'health_timeout': 0.2, 'data_timeout': 0.3,
@@ -85,7 +85,7 @@ class Configuration(unittest.TestCase):
         return self.write('robot.yaml', data)
 
     def run_script(self, name, *args):
-        return subprocess.run(['bash', str(ROOT / 'scripts' / name), *args],
+        return subprocess.run(['bash', str(ROOT / 'ops' / name), *args],
                               text=True, capture_output=True, timeout=15)
 
     def test_no_robot_preserves_all_legacy_defaults(self):
@@ -258,7 +258,7 @@ class Configuration(unittest.TestCase):
         self.assertEqual(value['cooperation']['robot_id'], 'D1M-001')
 
     def test_device_description_merges_layers_replaces_lists_and_derives_identity(self):
-        from device_description import device_status, device_status_snapshot
+        from inspection_bringup.device_description import device_status, device_status_snapshot
         import json
         self.write('models/d1m/system.yaml', {'device_status': {
             'Battery_RC': 500, 'Battery_RC_unit': 'Wh', 'nominal_speed_mps': 2.0,
@@ -305,7 +305,7 @@ class Configuration(unittest.TestCase):
                     cfg.load_config('system')
 
     def test_explicit_system_and_supervisor_snapshot_preserve_description(self):
-        from device_description import device_status, device_status_snapshot
+        from inspection_bringup.device_description import device_status, device_status_snapshot
         import json
         standalone = self.write('custom.yaml', {'mqtt': {'sn': 'STANDALONE'}, 'device_status': {
             'capabilities': [], 'subDevices': [], 'nominal_speed_mps': 0.5,

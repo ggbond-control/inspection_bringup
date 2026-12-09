@@ -26,9 +26,9 @@ from std_msgs.msg import Int32
 from std_srvs.srv import Trigger
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('navigation_supervisor', ROOT / 'scripts/navigation_supervisor.py')
+spec = importlib.util.spec_from_file_location('navigation_supervisor', ROOT / 'runtime/navigation_supervisor.py')
 supervisor = importlib.util.module_from_spec(spec)
-with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
+with patch.object(sys, 'path', [str(ROOT / 'runtime'), *sys.path]):
     spec.loader.exec_module(supervisor)
 
 
@@ -390,7 +390,7 @@ class ChargePrecheck(unittest.TestCase):
 
     def run_check(self, service='/inspection_charge_executor/undock'):
         return subprocess.run([
-            sys.executable, str(ROOT / 'scripts/wait_for_ready.py'), 'charge_precheck',
+            sys.executable, str(ROOT / 'runtime/wait_for_ready.py'), 'charge_precheck',
             '--charge-executor-exit-service', service,
             # Allow DDS discovery on embedded boards before checking the handoff result.
             '--charge-check-timeout', '3', '--charge-exit-timeout', '3'],

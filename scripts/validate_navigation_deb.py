@@ -1,1 +1,0 @@
-../packaging/validate_navigation_deb.py
