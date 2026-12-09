@@ -281,6 +281,14 @@ class Build:
             info('[plan] package CMake settings: ' + json.dumps(self.config['package_cmake_args'], sort_keys=True))
 
     def select_packages(self):
+        selected = self.args.select
+        if 'nav_bridge' in selected and not any(name.startswith('nav_bridge_') for name in selected):
+            expanded = [name for name in self.config.get('required_packages', {}).get('driver_ws', [])
+                        if (name == 'nav_bridge' or name.startswith('nav_bridge_') or
+                            name in ('uniubi', 'uniubi_motion_client'))]
+            index = selected.index('nav_bridge')
+            self.args.select = list(dict.fromkeys(selected[:index] + expanded + selected[index + 1:]))
+            info(f'[select] expanded nav_bridge (model={self.model or "default"}): {" ".join(expanded)}')
         for tool in ('colcon', 'cmake'):
             if not shutil.which(tool):
                 raise ValueError(f'required command not found: {tool}')

@@ -349,6 +349,10 @@ artifacts; package-level dependency resolution happens during CMake configuratio
 It cannot be combined with repository fetch/update/checkout or native rebuild modes.
 Without `--select`, the original full build flow is unchanged.
 
+`scripts/build_navigation.sh --select nav_bridge` expands to the nav_bridge-related
+packages listed in the selected model's `required_packages.driver_ws` configuration.
+The model comes from `robot.yaml` or can be overridden with `--model`.
+
 Sources are managed by `config/navigation_deps.repos`. Missing repositories are
 cloned; existing checkouts and local edits are retained. `--fetch-only` clones
 without building; `--build-only` skips cloning. Existing sources are never

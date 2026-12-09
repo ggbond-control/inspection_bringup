@@ -154,6 +154,7 @@ elif name == 'ros2':
             'USER': 'build_test',
             'PATH': f'{bin_dir}:{self.env.get("PATH", "")}',
             'BUILD_TEST_LOG': str(self.log),
+            'INSPECTION_CONFIG_DIR': str(self.bringup / 'config'),
             # Ambient parallel settings must not override the selected jobs.
             'MAKEFLAGS': '-j99',
             'CMAKE_BUILD_PARALLEL_LEVEL': '99',
@@ -334,6 +335,49 @@ elif name == 'ros2':
         self.assertEqual(builds[0]['ament'], '/selected-driver')
         self.assertFalse(any(c['name'] == 'cmake' for c in commands))
         self.assertFalse((self.root / 'driver_ws/third_party/install').exists())
+
+    def test_navigation_select_expands_nav_bridge_from_robot_model(self):
+        manifest = self.bringup / 'config/navigation_deps.repos'
+        repositories = json.loads(manifest.read_text())
+        repositories['repositories']['driver_ws/src/nav_bridge'] = {'type': 'git', 'url': 'unused'}
+        manifest.write_text(json.dumps(repositories))
+        bridge = self.root / 'driver_ws/src/nav_bridge'
+        models = {
+            'x30': ['nav_bridge_core', 'nav_bridge', 'nav_bridge_x30'],
+            'd1m': ['nav_bridge_core', 'nav_bridge', 'nav_bridge_d1_max'],
+            'cyvet': ['nav_bridge_core', 'nav_bridge', 'nav_bridge_cyvet',
+                      'uniubi', 'uniubi_motion_client'],
+        }
+        for name in set().union(*models.values()):
+            package = bridge / name
+            package.mkdir(parents=True)
+            (package / 'package.xml').write_text(f'<package><name>{name}</name></package>')
+        zenoh_setup = self.root / 'zenoh_ws/install/local_setup.bash'
+        zenoh_setup.parent.mkdir(parents=True)
+        zenoh_setup.touch()
+        for model, package_names in models.items():
+            with self.subTest(model=model):
+                (self.bringup / 'config/robot.yaml').write_text(f'model: {model}\n')
+                profile = f'config/build/{model}.yaml'
+                shutil.copy(BRINGUP_DIR / profile, self.bringup / profile)
+                result, commands = self.run_build(SCRIPTS[1], ['--select', 'nav_bridge'])
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f'[select] expanded nav_bridge (model={model}): {" ".join(package_names)}',
+                              result.stdout)
+                build, = [command for command in commands if command['name'] == 'colcon'
+                          and 'build' in command['args']]
+                start = build['args'].index('--packages-select') + 1
+                end = build['args'].index('--build-base')
+                self.assertCountEqual(build['args'][start:end], package_names)
+
+        (self.bringup / 'config/robot.yaml').write_text('model: x30\n')
+        result, commands = self.run_build(SCRIPTS[1], ['--select', 'nav_bridge_x30'])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        build, = [command for command in commands if command['name'] == 'colcon'
+                  and 'build' in command['args'] and '--packages-select' in command['args']]
+        start = build['args'].index('--packages-select') + 1
+        end = build['args'].index('--build-base')
+        self.assertEqual(build['args'][start:end], ['nav_bridge_x30'])
 
     def test_navigation_select_multiple_packages_orders_workspaces_and_deduplicates(self):
         result, commands = self.run_build(SCRIPTS[1], [
