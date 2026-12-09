@@ -24,6 +24,8 @@ def package_prefix(directory):
         'multi_map_nav': ['params/straight_local.yaml'],
         'livox_ros_driver2': ['config/MID360_config.json'],
         'sensor_gimbal': ['config/stub_params.yaml'],
+        'inspection_task_hub': ['config/routes.yaml'],
+        'inspection_task_plugins': ['config/device_calibration/d1m.yaml'],
         'inspection_platform_bridge': ['config/live_streams.yaml'],
         'gas_monitor': ['config/gas_params_default.yaml'],
         'sensor_rs485': ['config/sensor_rs485_params.yaml'],

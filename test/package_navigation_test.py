@@ -582,6 +582,14 @@ class Packaging(unittest.TestCase):
                 for name in release.SOURCES:
                     release.write(prefix / 'share/ament_index/resource_index/packages' / name, '')
                     (root / 'sources' / name).mkdir(parents=True)
+                plugin_resources = (
+                    'lib/libinspection_task_plugins.so',
+                    'share/inspection_task_plugins/plugins.xml',
+                    'share/inspection_task_plugins/config/device_calibration/d1m.yaml',
+                    'share/ament_index/resource_index/inspection_task_hub__pluginlib__plugin/inspection_task_plugins',
+                )
+                for resource in plugin_resources:
+                    release.write(prefix / resource, '')
                 release.write(root / 'build/sensor_gimbal/CMakeCache.txt',
                               'GIMBAL_ENABLE_RKNN:STRING=AUTO\nGIMBAL_ENABLE_HKNETSDK:STRING=AUTO\n')
                 sdk = root / 'sources/sensor_gimbal/third_party/rknn/lib/librknnrt.so'
@@ -611,6 +619,8 @@ class Packaging(unittest.TestCase):
                 self.assertTrue(manifest['features']['rknn'])
                 self.assertFalse(manifest['features']['hknetsdk'])
                 contents = subprocess.check_output(['dpkg-deb', '-c', deb], text=True)
+                for resource in plugin_resources:
+                    self.assertIn('/' + resource, contents)
                 self.assertIn('/vendor/lib/libmicArrSDK.so', contents)
                 self.assertNotIn(f'micarr_sdk/{"arm64" if selected == "x64" else "x64"}/', contents)
 
@@ -628,7 +638,7 @@ class Packaging(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             release.write(Path(temp) / 'navigation/dist/control-navigation_0.4.2_amd64.deb.manifest.json',
                           json.dumps(dict(version='0.4.2', architecture='amd64')))
-            def fetched(url, tag, path, env):
+            def fetched(url, tag, path, env, *, branch=None):
                 release.write(path / 'package.xml', f'<package><name>{path.name}</name></package>')
                 return {'commit': 'abc'}
             argv = ['pack', '--component', 'navigation', '--version', '0.4.2', '--tag', 'v0.4.2',
@@ -691,7 +701,7 @@ class Packaging(unittest.TestCase):
             root = Path(temp)
             paths = release.COMPONENT_CONFIG['driver']['package_paths']
 
-            def fetched(url, tag, checkout, env):
+            def fetched(url, tag, checkout, env, *, branch=None):
                 subprocess.run(['git', 'init', '-q', checkout], check=True)
                 names = paths if checkout.name == 'nav_bridge' else {checkout.name: '.'}
                 for name, relative in names.items():
@@ -965,6 +975,13 @@ class Packaging(unittest.TestCase):
             self.assertEqual(rev['commit'], second)
             self.assertEqual(rev['selection'], 'exact-tag')
             self.assertEqual(git('show-ref'), before)
+            git('branch', 'dev-task-refactor', first)
+            rev = release.fetch_source(str(remote), 'v0.3.5', cache, env, branch='dev-task-refactor')
+            self.assertEqual(rev['selection'], 'configured-branch')
+            self.assertEqual(rev['branch'], 'dev-task-refactor')
+            self.assertEqual(rev['commit'], first)
+            with self.assertRaisesRegex(ValueError, 'required branch missing is unavailable'):
+                release.fetch_source(str(remote), 'v0.3.5', cache, env, branch='missing')
             self.assertEqual(git('status', '--porcelain'), '')
             self.assertNotIn('Authorization', (cache / '.git/config').read_text())
 

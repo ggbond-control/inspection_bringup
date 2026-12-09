@@ -29,3 +29,8 @@ repositories:
   src/inspection_task_hub:
     type: git
     url: https://github.com/ggbond-control/inspection_task_hub.git
+    version: dev-task-refactor
+  src/inspection_task_plugins:
+    type: git
+    url: https://github.com/ggbond-control/inspection_task_plugins.git
+    version: dev-task-refactor

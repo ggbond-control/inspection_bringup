@@ -25,8 +25,16 @@ MAKEFLAGS=-j1 CMAKE_BUILD_PARALLEL_LEVEL=1 colcon build \
   --cmake-force-configure --cmake-args -DCMAKE_BUILD_TYPE=Release
 ```
 
-The task dependency manifest covers task bringup. The navigation dependency
-manifest fetches the `nav_bridge` repository, and
+The task dependency manifest selects `dev-task-refactor` for both
+`inspection_task_hub` and `inspection_task_plugins`. To switch existing checkouts,
+run:
+
+```bash
+src/inspection_bringup/scripts/build_inspection.sh --checkout dev-task-refactor \
+  --repo inspection_task_hub --repo inspection_task_plugins
+```
+
+The navigation dependency manifest fetches the `nav_bridge` repository.
 `scripts/build_navigation.sh` selects the core, launch and chassis plugin
 packages for the configured model.
 
@@ -43,9 +51,9 @@ src/inspection_bringup/scripts/build_inspection.sh -j 4
 an environment default; an explicit command-line jobs option takes precedence.
 Job counts must be positive integers.
 
-Missing repositories are cloned from each remote's default branch, typically
-`main` or `master`. Existing repositories are not updated by default; update
-options below pull the currently checked-out branch without switching branches.
+Missing repositories use the version specified in the manifest or the remote
+default branch when no version is listed. Existing repositories are preserved
+by default. Update options below pull the currently checked-out branch.
 
 Managed repository branches are printed by default before build:
 

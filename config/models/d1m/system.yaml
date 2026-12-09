@@ -1,5 +1,6 @@
 # Only shared D1M differences belong here; individual identity is robot.yaml.
 task_hub:
+  # platform_sinks: ["*"]  # 继承公共配置，按需填写该型号的平台输出插件。
   # Each new route confirms MOUNTAIN before navigation (including pre-charge).
   route_start_prepare_service_name: /nav_bridge_node/ready
   # D1 ready waits for standing and gait feedback from the SDK.

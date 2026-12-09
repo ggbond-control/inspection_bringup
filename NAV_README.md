@@ -9,9 +9,11 @@ model, and robot layers when `robot.yaml` exists. An explicit
 `navigate_config_path` continues to load that standalone YAML only.
 Nav bridge uses a complete `models/<model>/navigation/param_<model>_nav_bridge.yaml`
 selected by `nav_bridge.config`, with no shared default parameter file.
-Model launch settings select `robot_type: x30/d1m/cyvet`; per-robot changes use
-`navigation.nav_bridge.parameters` in robot.yaml. The child launch still receives
-`params_file` and accepts `d1_max` as a legacy alias for `d1m`.
+Model launch settings select `x30`, `d1m`, `cyvet`, `tank` or `r750` through
+`robot_type`. Set per-robot changes in `navigation.nav_bridge.parameters` in
+`robot.yaml`. The `nav_bridge` launch passes `params_file` to the common
+`nav_bridge_core/nav_bridge_node`, which loads the chassis plugin selected by
+`robot_type`. The `d1_max` alias selects the D1 Max plugin as well.
 SLAM now uses `config/navigation/param_default_faster_lio.yaml` plus
 `config/models/<model>/navigation/param_<model>_faster_lio.yaml` and optional
 `robot.yaml` inline parameters. The complete default follows X30/Mid360 and

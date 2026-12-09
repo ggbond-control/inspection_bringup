@@ -116,7 +116,7 @@ components:
     prefix: /opt/inspection/task
     image: *builder_image
     dockerfile: *builder_dockerfile
-    recipe_revision: task-v1
+    recipe_revision: task-v2
     packages:
       alarm_manager: alarm_manager
       light_manager: light_manager
@@ -127,6 +127,10 @@ components:
       inspection_charge_executor: inspection_charge_executor
       inspection_platform_bridge: inspection_platform_bridge
       inspection_task_hub: inspection_task_hub
+      inspection_task_plugins: inspection_task_plugins
+    source_branches:
+      inspection_task_hub: dev-task-refactor
+      inspection_task_plugins: dev-task-refactor
     cmake_args:
       - -DGIMBAL_ENABLE_RKNN=AUTO
       - -DGIMBAL_ENABLE_HKNETSDK=AUTO

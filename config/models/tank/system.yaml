@@ -22,4 +22,5 @@ live_stream:
     enabled: false
 
 task_hub:
+  # platform_sinks: ["*"]  # 继承公共配置，按需填写该型号的平台输出插件。
   charge_exit_executor_service_name: /inspection_charge_executor/exit_charge

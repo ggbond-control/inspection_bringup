@@ -194,6 +194,17 @@ live_stream:
     output_format: flv
 
 task_hub:
+  # 空值使用 inspection_task_plugins 提供的 D1M 标定文件。
+  device_calibration_file: ""
+  # ["*"] 自动加载所有平台输出插件，["none"] 关闭，或填写插件类名列表。
+  platform_sinks: ["*"]
+  navigation_mode_service_name: /navigation_bringup/start
+  navigation_mode_parameter_name: mode
+  navigation_mode_nav_value: nav
+  navigation_mode_manual_value: manual
+  navigation_mode_timeout_seconds: 60.0
+  robot_work_state_topic: /task_hub/robot_work_state
+  charge_command_timeout_seconds: 75.0
   smoke_monitor_prefix: "/monitor/smoke"
   atmospheric_monitor_prefix: /monitor/atmospheric
   atmospheric_properties_status_topic: /monitor/atmospheric/status

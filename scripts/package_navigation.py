@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 import yaml
 
-from validate_navigation_deb import check_nav_bridge_payload
+from validate_navigation_deb import check_nav_bridge_payload, check_task_plugins_payload
 
 ROOT = Path(__file__).resolve().parents[1]
 CPU_FLAGS = {
@@ -85,6 +85,11 @@ def load_package_catalog(path):
                 raise ValueError(f'{name}: invalid source path')
             if not re.fullmatch(r'[A-Za-z0-9_.-]+', repo):
                 raise ValueError(f'{name}: expected repository name, not a URL/path')
+        branches = spec.get('source_branches', {})
+        if (not isinstance(branches, dict) or branches.keys() - set(entries.values()) or
+                any(not isinstance(branch, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', branch)
+                    for branch in branches.values())):
+            raise ValueError(f'{component}: source_branches must map repositories to branch names')
         paths = spec.get('package_paths', {})
         if not isinstance(paths, dict) or paths.keys() - entries.keys():
             raise ValueError(f'{component}: package_paths must map declared packages')
@@ -165,13 +170,15 @@ def prepare_package_sources(work, manifest, tag, git_env):
         'nav_bridge_tank': ('TANK.md',),
         'uniubi': ('nav_bridge_cyvet/third_party/uniubi/uniubi_robot_msgs/idl',),
     }
-    packages = COMPONENT_CONFIG[COMPONENT]['packages']
+    spec = COMPONENT_CONFIG[COMPONENT]
+    packages = spec['packages']
+    branches = spec.get('source_branches', {})
     for repository in dict.fromkeys(packages.values()):
         names = [name for name, repo in packages.items() if repo == repository]
         owner = min(names)
         source = work / 'repositories' / owner
-        revision = fetch_source(f'{CATALOG["repository_base"].rstrip("/")}/{repository}.git',
-                                tag, source, git_env)
+        url = f'{CATALOG["repository_base"].rstrip("/")}/{repository}.git'
+        revision = fetch_source(url, tag, source, git_env, branch=branches.get(repository))
         destination = work / 'sources' / owner
         sha = snapshot(source, destination)
         inputs = json.loads((destination / '.navigation-inputs.json').read_text()) if len(names) > 1 else {}
@@ -371,13 +378,22 @@ def remote_git(args, env, *, repository=None):
         time.sleep(delay)
 
 
-def fetch_source(url, requested, destination, env):
+def fetch_source(url, requested, destination, env, *, branch=None):
     global SOURCE_TRANSFERS
-    listing = remote_git(['ls-remote', '--symref', url, 'HEAD', 'refs/tags/*'], env)
-    try:
-        revision = resolve_revision(listing, requested)
-    except ValueError as exc:
-        raise ValueError(f'{url}: {exc}') from exc
+    if branch:
+        ref = f'refs/heads/{branch}'
+        listing = remote_git(['ls-remote', url, ref], env)
+        commit, _, advertised_ref = listing.partition('\t')
+        if not commit or advertised_ref != ref:
+            raise ValueError(f'{url}: required branch {branch} is unavailable')
+        revision = dict(ref=ref, branch=branch, tag=None, commit=commit,
+                        selection='configured-branch')
+    else:
+        listing = remote_git(['ls-remote', '--symref', url, 'HEAD', 'refs/tags/*'], env)
+        try:
+            revision = resolve_revision(listing, requested)
+        except ValueError as exc:
+            raise ValueError(f'{url}: {exc}') from exc
     print(f'[source] {url}: {requested} -> {revision["tag"] or revision["branch"]} '
           f'({revision["selection"]}, {revision["commit"][:12]})', flush=True)
     if not destination.exists():
@@ -865,6 +881,8 @@ def assemble(work, version, manifest):
         raise ValueError(f'unexpected packaged ROS package list: {sorted(actual)}')
     if COMPONENT == 'driver':
         check_nav_bridge_payload(dest)
+    elif COMPONENT == 'task':
+        check_task_plugins_payload(dest)
     docs = stage / 'usr/share/doc' / PACKAGE_NAME
     docs.mkdir(parents=True)
     licenses = docs / 'licenses'
@@ -1214,7 +1232,8 @@ def print_package_summary(results, elapsed, success):
     print(f'Status: {"SUCCESS" if success else "INCOMPLETE"}  |  Elapsed: {elapsed:.1f}s'
           f'  |  Completed: {len(results)}')
     selections = {'exact-tag': 'Exact tag', 'lower-tag': 'Lower tag',
-                  'default-branch': 'Default branch', 'fixed-upstream-tag': 'Pinned tag'}
+                  'default-branch': 'Default branch', 'configured-branch': 'Configured branch',
+                  'fixed-upstream-tag': 'Pinned tag'}
     for item in results:
         manifest = item['manifest']
         print(f'\n[{item["name"]}]  {manifest["version"]} / {manifest["architecture"]}')

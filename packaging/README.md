@@ -20,6 +20,7 @@ Each `components` entry defines:
 | `deb_name`, `prefix` | Debian name and isolated installation prefix |
 | `packages` | ROS package name to organization Git repository name mapping |
 | `package_paths` | Package directories relative to a shared repository root |
+| `source_branches` | Optional repository-to-branch mapping that overrides tag selection for those repositories |
 | `native_libraries` | Native dependency URL and fixed ref (organization repos still follow the requested tag policy) |
 | `runtime_dependencies` | Explicit apt dependencies, added to ELF-discovered dependencies |
 | `architecture_dependencies` | Additional dependencies by architecture, such as arm64 OpenCL |
@@ -53,7 +54,7 @@ The table below describes the shipped catalog:
 | --- | --- | --- |
 | `control-driver` | `inspection_interfaces`, `robots_dog_msgs`, `control_input_msgs`, `gnss_driver`, `livox_ros_driver2`, `ndt_omp`, `nav_bridge`, `nav_bridge_core`, five chassis plugins, `uniubi`, `uniubi_motion_client`, GTSAM and Livox SDK | `/opt/inspection/driver` |
 | `control-navigation` | `faster_lio`, `gridmapper`, `local_planner`, `multi_map_nav`, `smac_straight_planner` | `/opt/inspection/navigation` |
-| `control-task` | `alarm_manager`, `light_manager`, `acoustic_monitor`, `gas_monitor`, `sensor_rs485`, `sensor_gimbal`, `inspection_charge_executor`, `inspection_platform_bridge`, `inspection_task_hub` | `/opt/inspection/task` |
+| `control-task` | `alarm_manager`, `light_manager`, `acoustic_monitor`, `gas_monitor`, `sensor_rs485`, `sensor_gimbal`, `inspection_charge_executor`, `inspection_platform_bridge`, `inspection_task_hub`, `inspection_task_plugins` | `/opt/inspection/task` |
 | `control-cooperation` | `coordination_robot_planner`, `coordination_robot_election`, `coordination_robot_agent`, `coordination_robot_traffic`, `swarm_protocol`, `swarm_consensus`, `swarm_mission_planner`, `swarm_execution_agent`, `swarm_mqtt_transport`, `swarm_mission_coordinator` | `/opt/inspection/cooperation` |
 
 The driver builds the shared bridge executable and the X30, D1 Max, Cyvet,
@@ -192,7 +193,9 @@ bash scripts/package.sh --component all \
   --cooperation-version 0.1.0 --cooperation-tag v0.1.0 -j1
 ```
 
-Build task independently, without fetching or compiling driver/navigation:
+Build the task component independently. The catalog selects
+`dev-task-refactor` for TaskHub and its plugins and records their commit IDs in
+the release manifest. Other task repositories follow the requested tag policy.
 
 ```bash
 bash scripts/package.sh --component task --version 0.3.11 --tag v0.3.11 \

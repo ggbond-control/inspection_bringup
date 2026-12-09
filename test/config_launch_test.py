@@ -619,6 +619,44 @@ class LaunchConfiguration(unittest.TestCase):
         gimbal = next(value for value in arguments if 'gimbal_params_file' in value)
         self.assertEqual(gimbal['device_config_file'], str(path))
 
+    def test_task_hub_plugin_defaults_and_overrides(self):
+        def parameters(**overrides):
+            context = context_for(system, **overrides)
+            with patch.object(system, 'Node', wraps=system.Node) as factory:
+                system.launch_setup(context)
+            node = next(call.kwargs for call in factory.call_args_list
+                        if call.kwargs.get('name') == 'task_hub_node')
+            return evaluate_parameters(context, normalize_parameters(node['parameters']))[0]
+
+        params = parameters()
+        self.assertEqual(params['platform_sinks'], ('*',))
+        self.assertEqual(params['device_calibration_file'],
+                         self.package_file('inspection_task_plugins', 'device_calibration/d1m.yaml'))
+
+        model_config = self.root / 'models/d1m/system.yaml'
+        model = yaml.safe_load(model_config.read_text())
+        model['task_hub']['platform_sinks'] = ['none']
+        model_config.write_text(yaml.safe_dump(model))
+        calibration = self.root / 'calibration.yaml'
+        calibration.write_text('{}\n')
+        self.robot['system']['task_hub'] = {
+            'device_calibration_file': 'calibration.yaml',
+            'navigation_mode_timeout_seconds': 45,
+            'charge_command_timeout_seconds': 120,
+            'robot_work_state_topic': '/robot/custom_work_state',
+        }
+        self.write_robot()
+        params = parameters()
+        self.assertEqual(params['platform_sinks'], ('none',))
+        self.assertEqual(params['device_calibration_file'], str(calibration))
+        self.assertEqual(params['navigation_mode_timeout_seconds'], 45.0)
+        self.assertEqual(params['charge_command_timeout_seconds'], 120.0)
+        self.assertEqual(params['robot_work_state_topic'], '/robot/custom_work_state')
+        override = self.root / 'override.yaml'
+        override.write_text('{}\n')
+        self.assertEqual(parameters(device_calibration_file=str(override))['device_calibration_file'],
+                         str(override))
+
     def test_gimbal_pose_parameters_are_separate_and_support_config_and_cli(self):
         self.robot['system']['task_hub'] = {
             'gimbal_odometry_topic': '/horizon_custom',

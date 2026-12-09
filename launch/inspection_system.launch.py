@@ -358,6 +358,10 @@ def generate_launch_description(*, include_cooperation=True):
             description="Default route config YAML path for task hub.",
         ),
         DeclareLaunchArgument(
+            "device_calibration_file", default_value="",
+            description="Override TaskHub device calibration YAML.",
+        ),
+        DeclareLaunchArgument(
             "runtime_log_directory",
             default_value="",
             description="Task hub runtime event log directory.",
@@ -562,7 +566,32 @@ def launch_setup(context, *, include_cooperation=True):
     cooperation_mode = validate_cooperation(config)
     coordination = config.get("cooperation", {}).get("coordination", {})
 
+    device_calibration_file = override_or_config(
+        context, "device_calibration_file", config, "task_hub", "device_calibration_file", ""
+    )
+    platform_sinks = ["*"]
+    if enable_task_hub == "true":
+        if device_calibration_file:
+            device_calibration_file = file_path(
+                device_calibration_file, "inspection_bringup", "config",
+                "task_hub.device_calibration_file",
+            )
+        else:
+            device_calibration_file = os.path.join(
+                get_package_share_directory("inspection_task_plugins"),
+                "config", "device_calibration", "d1m.yaml",
+            )
+
+        platform_sinks = config_value(config, "task_hub", "platform_sinks", ["*"])
+        if (
+            not isinstance(platform_sinks, list) or not platform_sinks
+            or any(not isinstance(sink, str) or not sink.strip() for sink in platform_sinks)
+        ):
+            raise ValueError("task_hub.platform_sinks must be a nonempty list of plugin names")
+
     task_hub_params = {
+        "device_calibration_file": device_calibration_file,
+        "platform_sinks": platform_sinks,
         "algorithm_command_topic": str(config_value(
             config, "task_hub", "algorithm_command_topic", "/algorithm_transport/commands"
         )),
@@ -708,6 +737,29 @@ def launch_setup(context, *, include_cooperation=True):
                 int,
             ),
             value_type=int,
+        ),
+        "navigation_mode_service_name": str(config_value(
+            config, "task_hub", "navigation_mode_service_name", "/navigation_bringup/start"
+        )),
+        "navigation_mode_parameter_name": str(config_value(
+            config, "task_hub", "navigation_mode_parameter_name", "mode"
+        )),
+        "navigation_mode_nav_value": str(config_value(
+            config, "task_hub", "navigation_mode_nav_value", "nav"
+        )),
+        "navigation_mode_manual_value": str(config_value(
+            config, "task_hub", "navigation_mode_manual_value", "manual"
+        )),
+        "navigation_mode_timeout_seconds": ParameterValue(
+            float(config_value(config, "task_hub", "navigation_mode_timeout_seconds", 60.0)),
+            value_type=float,
+        ),
+        "robot_work_state_topic": str(config_value(
+            config, "task_hub", "robot_work_state_topic", "/task_hub/robot_work_state"
+        )),
+        "charge_command_timeout_seconds": ParameterValue(
+            float(config_value(config, "task_hub", "charge_command_timeout_seconds", 75.0)),
+            value_type=float,
         ),
         "navigation_heartbeat_topic": override_or_config(
             context,

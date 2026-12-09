@@ -54,7 +54,7 @@ Build behavior:
   It never runs a bare global colcon build.
   Builds all CMake packages in Release mode, one package at a time.
   Uses -j1 by default; -j/--jobs overrides the BUILD_JOBS environment variable.
-  Missing repositories are cloned from their remote default branch.
+  Missing repositories use the manifest version or the remote default branch.
   Existing repositories are not updated unless an update option is selected.
   Managed repository branches are printed by default; checkout is opt-in.
   --check-updates adds remote fetch/status checks but never pulls or checks out.

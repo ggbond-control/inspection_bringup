@@ -742,6 +742,18 @@ python3 test/service_shutdown_test.py
 使用独立 ROS domain 和本机发现范围的充电服务 mock，不连接机器人。
 退出回归测试使用独立 ROS domain 和模拟进程，覆盖重复信号、超时升级、残留
 子进程清理与节点就绪查询。
+## TaskHub 标定与平台输出插件
+
+`system.yaml` 的 `task_hub.device_calibration_file` 留空时，使用
+`inspection_task_plugins` 安装的 `config/device_calibration/d1m.yaml`。
+可以在型号配置、`robot.yaml` 的 `system.task_hub` 或独立 system YAML 中
+指定文件，也可以传入 `device_calibration_file:=/path/to/calibration.yaml`
+覆盖配置。相对路径以 bringup 配置根目录为基准。
+
+`task_hub.platform_sinks` 默认是 `["*"]`，启动时发现并加载所有平台输出插件。
+设为 `["none"]` 可关闭平台输出，或指定类名列表，如
+`["inspection_task_plugins/PlatformEvents"]`。该节点参数为只读，修改后需重启。
+
 # 障碍取证开关
 
 `system.yaml` 的 `task_hub.obstacle_snapshot_enabled` 默认 `false`。

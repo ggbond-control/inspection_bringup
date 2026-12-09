@@ -32,6 +32,18 @@ def check_nav_bridge_payload(prefix):
             raise ValueError(f'missing nav_bridge resource: {prefix / relative}')
 
 
+def check_task_plugins_payload(prefix):
+    required = (
+        'lib/libinspection_task_plugins.so',
+        'share/inspection_task_plugins/plugins.xml',
+        'share/inspection_task_plugins/config/device_calibration/d1m.yaml',
+        'share/ament_index/resource_index/inspection_task_hub__pluginlib__plugin/inspection_task_plugins',
+    )
+    for relative in required:
+        if not (prefix / relative).is_file():
+            raise ValueError(f'missing inspection_task_plugins resource: {prefix / relative}')
+
+
 def main():
     from ament_index_python.packages import get_package_prefix, get_package_share_directory
 
@@ -88,6 +100,7 @@ def main():
     if has_task:
         importlib.import_module('inspection_platform_bridge.platform_mqtt_bridge_node')
         task = Path('/opt/inspection/task')
+        check_task_plugins_payload(task)
         for package, executable in [('alarm_manager', 'alarm_aggregator_node'),
                                     ('sensor_gimbal', 'sensor_gimbal_node'),
                                     ('inspection_task_hub', 'task_hub_node')]:

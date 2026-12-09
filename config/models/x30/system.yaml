@@ -14,3 +14,6 @@ device_status:
     - {identifier: gas_sensor, name: 气体传感器}
     - {identifier: acoustic_sensor, name: 声学传感器}
 
+
+# task_hub:
+#   platform_sinks: ["*"]  # 继承公共配置，按需填写该型号的平台输出插件。
