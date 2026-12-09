@@ -23,9 +23,9 @@ Commands:
   uninstall [service] Disable and remove all or one: navigation|hardware|system|cooperation.
   enable [service]    Enable configured services or one: navigation|hardware|system|cooperation.
   disable [service]   Disable all services or one: navigation|hardware|system|cooperation.
-  start [service]     Start all services or one: navigation|hardware|system|cooperation.
+  start [service]     Start navigation, configured hardware, and system, or one service.
   stop [service]      Stop all services or one: navigation|hardware|system|cooperation.
-  restart [service]   Restart all services or one: navigation|hardware|system|cooperation.
+  restart [service]   Restart navigation, configured hardware, and system, or one service.
   status [service]    Show systemd status.
   logs <service>      Follow journal logs for navigation|hardware|system|cooperation.
   render              Render files to a temporary directory without installing.
@@ -130,6 +130,60 @@ HARDWARE_SERVICE="$(config_value hardware.service_name inspection-hardware.servi
 SYSTEM_SERVICE="$(config_value inspection_system.service_name inspection-system.service)"
 COOPERATION_SERVICE="$(config_value cooperation.service_name inspection-cooperation.service)"
 
+prepare_hardware() {
+  python3 - "$CONFIG_PATH" "$TARGET" <<'PY'
+import sys
+
+import yaml
+
+path, target = sys.argv[1:]
+with open(path, encoding="utf-8") as stream:
+    config = yaml.safe_load(stream)
+
+hardware = config.setdefault("hardware", {})
+if not isinstance(hardware, dict):
+    raise SystemExit("hardware must be a mapping")
+boot = str(hardware.get("enabled_on_boot", False)).strip().lower() in ("1", "true", "yes", "on")
+processes = hardware.get("processes", [])
+if not isinstance(processes, list):
+    raise SystemExit("hardware.processes must be a list")
+
+enabled = []
+for process in processes:
+    if not isinstance(process, dict):
+        raise SystemExit("each hardware.processes entry must be a mapping")
+    active = process.get("enabled", True)
+    if not isinstance(active, bool):
+        raise SystemExit("hardware process enabled must be a boolean")
+    if not active:
+        continue
+    name = process.get("name")
+    command = process.get("command")
+    if not isinstance(name, str) or not name.strip() or not isinstance(command, str) or not command.strip():
+        raise SystemExit("each enabled hardware process requires name and command")
+    enabled.append({"name": name.strip(), "command": command.strip()})
+
+if not enabled and (boot or target == "hardware"):
+    raise SystemExit("hardware.processes must contain at least one enabled process")
+
+# The renderer and service actions use the same validated process list.
+hardware.update(enabled_on_boot=boot, processes=enabled)
+with open(path, "w", encoding="utf-8") as stream:
+    yaml.safe_dump(config, stream, sort_keys=False)
+print("boot" if boot else "manual" if enabled else "absent")
+PY
+}
+
+HARDWARE_MODE=""
+case "$COMMAND" in
+  render|install|enable|start|restart)
+    if [[ -z "$TARGET" || "$TARGET" == "hardware" || "$COMMAND" == "render" ||
+          "$COMMAND" == "install" ]]; then
+      HARDWARE_MODE="$(prepare_hardware)"
+    fi
+    ;;
+esac
+
 require_sudo() {
   if [[ "${EUID}" -eq 0 ]]; then
     return 0
@@ -206,7 +260,9 @@ systemctl_for_target() {
 
   if [[ "${action}" == "start" || "${action}" == "restart" ]]; then
     run_service_action "${action}" "${NAV_SERVICE}"
-    run_service_action "${action}" "${HARDWARE_SERVICE}"
+    if [[ "${HARDWARE_MODE}" == "boot" ]]; then
+      run_service_action "${action}" "${HARDWARE_SERVICE}"
+    fi
     run_service_action "${action}" "${SYSTEM_SERVICE}"
   elif [[ "${action}" == "stop" ]]; then
     run_service_action "${action}" "${COOPERATION_SERVICE}" || true
@@ -362,17 +418,10 @@ exec ros2 launch inspection_bringup {shlex.quote(launch_file)} {args}
 
 
 def hardware_wrapper_content(processes):
-    if not isinstance(processes, list) or not processes:
-        raise SystemExit("hardware.processes must contain at least one process")
-
     start_lines = []
     for process in processes:
-        if not isinstance(process, dict):
-            raise SystemExit("each hardware.processes entry must be a mapping")
-        name = str(process.get("name", "")).strip()
-        command = str(process.get("command", "")).strip()
-        if not name or not command:
-            raise SystemExit("each hardware process requires name and command")
+        name = process["name"]
+        command = process["command"]
         start_lines.append(f"start_process {shlex.quote(name)} {shlex.quote(command)}")
 
     environment_lines = []
@@ -518,10 +567,12 @@ write_executable(
         launch_args_text(navigation.get("launch_args", {})),
     ),
 )
-write_executable(
-    os.path.join(output_dir, "wrappers", "run_inspection_hardware.sh"),
-    hardware_wrapper_content(hardware.get("processes", [])),
-)
+hardware_processes = hardware["processes"]
+if hardware_processes:
+    write_executable(
+        os.path.join(output_dir, "wrappers", "run_inspection_hardware.sh"),
+        hardware_wrapper_content(hardware_processes),
+    )
 write_executable(
     os.path.join(output_dir, "wrappers", "run_inspection_system.sh"),
     wrapper_content(
@@ -562,6 +613,8 @@ for template_name, section, default_service in (
     ("inspection-system.service.in", inspection_system, "inspection-system.service"),
     ("inspection-cooperation.service.in", cooperation, "inspection-cooperation.service"),
 ):
+    if template_name == "inspection-hardware.service.in" and not hardware_processes:
+        continue
     with open(os.path.join(template_dir, template_name), "r", encoding="utf-8") as stream:
         content = stream.read()
     for placeholder, value in replacements.items():
@@ -577,7 +630,7 @@ for template_name, section, default_service in (
 with open(os.path.join(output_dir, "enabled_services"), "w", encoding="utf-8") as stream:
     if as_bool(navigation.get("enabled_on_boot"), True):
         stream.write(str(navigation.get("service_name", "inspection-navigation.service")) + "\n")
-    if as_bool(hardware.get("enabled_on_boot"), True):
+    if hardware["enabled_on_boot"]:
         stream.write(str(hardware.get("service_name", "inspection-hardware.service")) + "\n")
     if as_bool(inspection_system.get("enabled_on_boot"), True):
         stream.write(str(inspection_system.get("service_name", "inspection-system.service")) + "\n")
@@ -594,7 +647,11 @@ install_services() {
     service_for_target "${TARGET}" >/dev/null
     target_list=("${TARGET}")
   else
-    target_list=(navigation hardware system cooperation)
+    target_list=(navigation)
+    if [[ "${HARDWARE_MODE}" != "absent" ]]; then
+      target_list+=(hardware)
+    fi
+    target_list+=(system cooperation)
   fi
 
   tmp_dir="$(mktemp -d)"
@@ -617,8 +674,7 @@ install_services() {
         sudo_run install -m 0644 "${tmp_dir}/systemd/${HARDWARE_SERVICE}" "${SYSTEMD_DIR}/${HARDWARE_SERVICE}"
         sudo_run systemctl disable --now \
           acoustic_monitor_agent.service \
-          light_manager_agent.service \
-          gas_monitor_pump_agent.service >/dev/null 2>&1 || true
+          light_manager_agent.service >/dev/null 2>&1 || true
         ;;
       cooperation)
         sudo_run install -m 0755 "${tmp_dir}/wrappers/run_inspection_cooperation.sh" "${INSTALL_DIR}/run_inspection_cooperation.sh"

@@ -743,6 +743,38 @@ class Configuration(unittest.TestCase):
         content = (output / 'wrappers/run_navigation.sh').read_text()
         self.assertIn('navigate_config_path:=', content)
         self.assertNotIn('export INSPECTION_CONFIG_DIR=', content)
+        self.assertNotIn('inspection-hardware.service', (output / 'enabled_services').read_text())
+
+    def test_hardware_process_switches_filter_inherited_runners(self):
+        self.robot(model='x30', services={'hardware': {
+            'processes': [{'name': 'acoustic_monitor', 'enabled': False}],
+        }})
+        result = self.run_script('manage_inspection_services.sh', 'render')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = Path(result.stdout.strip())
+        self.addCleanup(shutil.rmtree, output)
+        wrapper = (output / 'wrappers/run_inspection_hardware.sh').read_text()
+        self.assertNotIn('start_process acoustic_monitor ', wrapper)
+        self.assertIn('start_process light_manager ', wrapper)
+        self.assertIn('inspection-hardware.service', (output / 'enabled_services').read_text())
+
+    def test_hardware_empty_or_all_disabled_requires_opt_in_to_report_error(self):
+        for processes in ([], [{'enabled': False}]):
+            with self.subTest(processes=processes):
+                path = self.write('standalone.yaml', {'hardware': {'processes': processes}})
+                args = ('manage_inspection_services.sh', '--config', str(path))
+                result = self.run_script(*args, 'render')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                output = Path(result.stdout.strip())
+                self.addCleanup(shutil.rmtree, output)
+                self.assertFalse((output / 'wrappers/run_inspection_hardware.sh').exists())
+                self.assertFalse((output / 'systemd/inspection-hardware.service').exists())
+                self.write('standalone.yaml', {'hardware': {
+                    'enabled_on_boot': True, 'processes': processes,
+                }})
+                result = self.run_script(*args, 'render')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('hardware.processes must contain at least one enabled process', result.stderr)
 
     def test_tmux_uses_merged_switches_and_shared_root(self):
         self.robot(system={'modules': {'gas': False, 'sensor_gimbal': False}})

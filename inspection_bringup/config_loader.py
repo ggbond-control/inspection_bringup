@@ -129,6 +129,25 @@ def merge_module_config(base, override, module):
     if (isinstance(bridge, dict) and 'robot_type' in bridge and 'config' not in bridge
             and bridge['robot_type'] != base.get('nav_bridge', {}).get('robot_type', 'x30')):
         result.get('nav_bridge', {}).pop('config', None)
+    if module == 'services':
+        hardware = override.get('hardware', {})
+        processes = hardware.get('processes') if isinstance(hardware, dict) else None
+        # A switch-only list patches inherited entries by name. Complete lists
+        # (including []) retain the usual replacement semantics.
+        if isinstance(processes, list) and processes and all(
+                isinstance(process, dict) and process.keys() == {'name', 'enabled'}
+                for process in processes):
+            inherited = copy.deepcopy(base.get('hardware', {}).get('processes', []))
+            if not isinstance(inherited, list):
+                raise ValueError('hardware.processes must be a list')
+            by_name = {process.get('name'): process for process in inherited
+                       if isinstance(process, dict) and isinstance(process.get('name'), str)}
+            for switch in processes:
+                name = switch['name']
+                if not isinstance(name, str) or name not in by_name:
+                    raise ValueError(f"hardware.processes: unknown inherited process {switch['name']!r}")
+                by_name[name]['enabled'] = switch['enabled']
+            result['hardware']['processes'] = inherited
     return result
 
 

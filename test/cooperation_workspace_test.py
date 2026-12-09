@@ -337,12 +337,12 @@ class CooperationWorkspace(unittest.TestCase):
             command.chmod(0o755)
         env = dict(self.env, PATH=str(bin_dir) + ':' + os.environ['PATH'])
 
-        def run(action, *targets):
+        def run(action, *targets, expected=None):
             calls.write_text('')
             result = subprocess.run(['bash', str(script), action, *targets],
                                     env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            selected = targets or ('navigation', 'hardware', 'system', 'cooperation')
+            selected = expected or targets or ('navigation', 'hardware', 'system', 'cooperation')
             label = 'installed' if action == 'install' else 'removed'
             self.assertIn(f'[{action}] {label}: ' + ' '.join(selected), result.stdout)
             return [json.loads(row) for row in calls.read_text().splitlines()]
@@ -374,6 +374,29 @@ class CooperationWorkspace(unittest.TestCase):
         run('uninstall')
         self.assertFalse(list(unit_dir.glob('*.service')))
         self.assertFalse(list(install.glob('run_*.sh')))
+
+        self.robot['services'] = {'hardware': {'enabled_on_boot': False, 'processes': []}}
+        self.save_robot()
+        invoked = run('install', expected=('navigation', 'system', 'cooperation'))
+        self.assertEqual(invoked, [['daemon-reload']])
+        self.assertFalse((unit_dir / 'inspection-hardware.service').exists())
+        self.assertFalse((install / 'run_inspection_hardware.sh').exists())
+
+        for action in ('install', 'start', 'restart', 'enable'):
+            with self.subTest(action=action):
+                calls.write_text('')
+                result = subprocess.run(['bash', str(script), action, 'hardware'],
+                                        env=env, capture_output=True, text=True, timeout=15)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('hardware.processes must contain at least one enabled process', result.stderr)
+                self.assertEqual(calls.read_text(), '')
+
+        calls.write_text('')
+        result = subprocess.run(['bash', str(script), 'start'], env=env,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([json.loads(row) for row in calls.read_text().splitlines()],
+                         [['start', 'inspection-navigation.service'], ['start', 'inspection-system.service']])
 
     def test_system_restart_waits_and_stops_on_errors(self):
         # Exercise the management script without touching host services or sudo.

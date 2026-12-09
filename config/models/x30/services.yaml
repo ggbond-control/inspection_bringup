@@ -1,0 +1,3 @@
+# The deployed X30 uses the inherited acoustic_monitor and light_manager runners.
+hardware:
+  enabled_on_boot: true

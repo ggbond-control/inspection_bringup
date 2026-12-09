@@ -481,15 +481,21 @@ tmux attach -t inspection
 
 ```text
 inspection-navigation.service  -> navigation.launch.py
-inspection-hardware.service    -> acoustic, light, and gas pump hardware processes
+inspection-hardware.service    -> acoustic and light hardware processes
 inspection-system.service      -> inspection_modules.launch.py (business modules only)
 inspection-cooperation.service -> cooperation.launch.py (one selected stack)
 ```
 
-The hardware service runs as root and replaces the package-specific
-`acoustic_monitor_agent.service`, `light_manager_agent.service`, and
-`gas_monitor_pump_agent.service` units. Installing the bringup services stops
-and disables those legacy units to prevent hardware and Unix socket conflicts.
+The hardware service runs as root. Installing it stops and disables the legacy
+`acoustic_monitor_agent.service` and `light_manager_agent.service` units to
+prevent hardware and Unix socket conflicts.
+
+`hardware.enabled_on_boot` defaults to `false`. The X30 model explicitly enables
+it. On an equipped robot, set it to `true` in the model's `services.yaml` or under
+`services.hardware` in `robot.yaml`. Each entry in `hardware.processes` defaults
+to `enabled: true`. Bulk `enable`, `start`, and `restart` include hardware when
+`enabled_on_boot` is true. For an existing installation with hardware enabled,
+run `disable hardware` to remove its systemd boot enablement.
 
 The default service configuration is `config/services.yaml` and targets the
 endpoint account and workspace:

@@ -54,7 +54,7 @@ robot_id: CYVET-A
 提供该服务；Cyvet 导航也关闭充电预检查。没有外部实现时，不应执行充电任务。
 `auto_execute: true` 继承公共值，表示自动执行任务。
 `models/cyvet/services.yaml` 选择 ROS_DOMAIN_ID=81、RUSTICL_ENABLE=panfrost，
-并关闭 hardware 的开机自启；现有已运行的 hardware 服务不会仅因该字段立即停止。
+并显式关闭 hardware 的开机自启，与公共默认值一致。
 公共服务配置中的 workspace、日志、动态库路径及其他环境值继续继承。
 不要在型号层重新填写固定 navigate_config_path/system_config_path，否则会绕过型号加载。
 Cyvet 定位调用超时按部署值设为 60 秒；若初始化超过该时间，调用方可能先超时，
@@ -208,8 +208,9 @@ ros2 launch inspection_bringup navigation.launch.py
 | navigation | `navigate.yaml` | `models/<model>/navigate.yaml` | `robot.yaml` 的 `navigation` |
 | service 管理脚本 | `services.yaml` | 可选 `models/<model>/services.yaml` | `robot.yaml` 的 `services` |
 
-字典递归合并；列表整体替换；`false`、`0`、空字符串和空列表均保留，不会因为
-是假值而跳过覆盖。原有消费端针对空值的默认回退语义保持不变。
+字典递归合并，列表整体替换。`hardware.processes` 支持用仅含 `name` 和
+`enabled` 的条目按名称覆盖继承的进程开关。`false`、`0`、空字符串和空列表
+均保留。原有消费端针对空值的默认回退语义保持不变。
 
 显式 launch 参数覆盖合并结果。导航 service 模式也会先应用 launch 参数，
 再交给 supervisor；运行时的地图、模式等请求继续在当前有效配置上覆盖。
@@ -701,6 +702,27 @@ D1M 的 `models/d1m/services.yaml` 已包含 Zenoh workspace、中间件、sessi
 配置和 Domain 24，公共 `services.yaml` 保留原有默认值。字典合并会继承公共
 环境变量，因此 D1M 将 `CYCLONEDDS_URI` 显式设为空字符串。单机需要其他
 Domain 时，用上述 `robot.yaml` 的 `services` 字段覆盖即可。
+
+`hardware.enabled_on_boot` 默认是 `false`，X30 型号配置显式开启。公共
+进程列表包含声成像代理 `acoustic_monitor` 和警示灯代理 `light_manager`。
+每项的 `enabled` 默认为 `true`。在机型的 `services.yaml` 或本机
+`robot.yaml` 的 `services.hardware` 中可选择实际搭载的外设。以下
+`robot.yaml` 片段为仅搭载警示灯的单机开启自启，并继承警示灯的命令路径。
+
+```yaml
+services:
+  hardware:
+    enabled_on_boot: true
+    processes:
+      - name: acoustic_monitor
+        enabled: false
+```
+
+提供带 `command` 的完整列表可替换继承项，`processes: []` 可清空列表。
+自启关闭且没有启用的进程时，`render` 和批量 `install` 跳过 hardware。
+开启自启或显式安装、启用、启动、重启 hardware 时，至少需要一项启用的进程。
+批量 `enable`、`start` 和 `restart` 仅在自启开启时处理 hardware。
+已经启用过该 unit 的设备需执行 `disable hardware` 以取消 systemd 开机自启。
 
 现场迁移时，先备份公共配置中的修改，确认差异已归入机型或本机层，再恢复
 公共文件。导航使用 `control_action`；`start_control_action` 是无效字段。

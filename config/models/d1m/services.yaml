@@ -15,3 +15,6 @@ service:
     ZENOH_CONFIG_OVERRIDE: "queries_default_timeout=600000"
     ZENOH_ROUTER_CHECK_ATTEMPTS: "30"
     ROS_DOMAIN_ID: "24"
+hardware:
+  enabled_on_boot: true
+
