@@ -16,6 +16,18 @@ BRINGUP_DIR = Path(__file__).resolve().parents[1]
 SCRIPTS = ('build_inspection.sh', 'build_navigation.sh')
 
 
+class BuildWrappers(unittest.TestCase):
+    def test_build_wrappers_forward_help(self):
+        with tempfile.TemporaryDirectory() as cwd:
+            for name in (*SCRIPTS, 'build_cooperation.sh'):
+                with self.subTest(script=name):
+                    result = subprocess.run([BRINGUP_DIR / 'scripts' / name, '--help'],
+                                            cwd=cwd, capture_output=True, text=True, timeout=15)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(name, result.stdout)
+                    self.assertIn('--help', result.stdout)
+
+
 class TankBuildProfile(unittest.TestCase):
     def test_chassis_profiles_select_explicit_backends(self):
         spec = importlib.util.spec_from_file_location('navigation_build', BRINGUP_DIR / 'tools/navigation_build.py')

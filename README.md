@@ -20,6 +20,8 @@ path resolution, and compatibility with standalone configuration files.
 
 `inspection_bringup/` provides the Python configuration library. `launch/`, `runtime/`, and `ops/` contain the launch entry points, runtime helpers, and device operations. Build and repository utilities are in `tools/`, and Debian packaging is in `packaging/`.
 
+`scripts/` forwards common commands to their implementations in `tools/` and `ops/`.
+
 ## Build
 
 ```bash

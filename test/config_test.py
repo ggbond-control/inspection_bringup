@@ -698,6 +698,18 @@ class Configuration(unittest.TestCase):
         self.assertEqual(value['navigation']['launch_args']['navigate_config_path'],
                          str(self.root / 'navigate.yaml'))
 
+    def test_service_wrapper_forwards_render(self):
+        result = subprocess.run(
+            [ROOT / 'scripts/manage_inspection_services.sh',
+             '--config', 'config/services.yaml', 'render'],
+            cwd=self.temp.name, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = Path(result.stdout.strip())
+        self.assertTrue(output.is_dir(), result.stdout)
+        self.addCleanup(shutil.rmtree, output)
+        self.assertTrue((output / 'wrappers/run_navigation.sh').is_file())
+        self.assertTrue(any((output / 'systemd').glob('*.service')))
+
     def test_rendered_wrappers_use_robot_mode_and_valid_shell(self):
         self.robot()
         result = self.run_script('manage_inspection_services.sh', 'render')

@@ -46,6 +46,11 @@ install(PROGRAMS
   DESTINATION share/${PROJECT_NAME}/ops
 )
 
+install(PROGRAMS
+  scripts/manage_inspection_services.sh
+  DESTINATION share/${PROJECT_NAME}/scripts
+)
+
 if(BUILD_TESTING)
   find_package(ament_cmake_test REQUIRED)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
