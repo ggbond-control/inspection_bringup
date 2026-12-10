@@ -42,7 +42,7 @@ repositories:
     url: https://github.com/ggbond-control/livox_sdk2.git
     version: jazzy
     
-  algor_ws/src/faster-slam:
+  algor_ws/src/faster_slam:
     type: git
     url: https://github.com/ggbond-control/faster_slam.git
     version: jazzy

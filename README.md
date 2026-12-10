@@ -137,7 +137,7 @@ Checkout rules (only repositories in the selected `.repos` file are managed;
 `inspection_bringup` itself is not implicitly switched):
 
 - Use `--repo NAME_OR_PATH` with `--checkout`, `--prune-branches`, or `--update-only` in any builder.
-  Use the exact manifest path (for example, `algor_ws/src/faster-slam`) or its
+  Use the exact manifest path (for example, `algor_ws/src/faster_slam`) or its
   unique final directory name. Repeat `--repo` to select multiple repositories.
   Unknown or ambiguous names fail before any repository changes. Follow-up
   updates and branch status checks use the same selection.

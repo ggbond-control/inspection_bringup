@@ -457,7 +457,7 @@ elif name == 'ros2':
         self.assertFalse(any(c['name'] == 'cmake' for c in commands))
 
     def test_navigation_select_rejects_repository_operations_before_running_tools(self):
-        for options in [['--select'], ['--select', '../faster-slam'],
+        for options in [['--select'], ['--select', '../faster_slam'],
                         ['--select', 'driver_ws_package', '--fetch-only'],
                         ['--select', 'driver_ws_package', '--rebuild-gtsam']]:
             result, commands = self.run_build(SCRIPTS[1], options)
