@@ -975,10 +975,10 @@ class Packaging(unittest.TestCase):
             self.assertEqual(rev['commit'], second)
             self.assertEqual(rev['selection'], 'exact-tag')
             self.assertEqual(git('show-ref'), before)
-            git('branch', 'dev-task-refactor', first)
-            rev = release.fetch_source(str(remote), 'v0.3.5', cache, env, branch='dev-task-refactor')
+            git('branch', 'feature-branch', first)
+            rev = release.fetch_source(str(remote), 'v0.3.5', cache, env, branch='feature-branch')
             self.assertEqual(rev['selection'], 'configured-branch')
-            self.assertEqual(rev['branch'], 'dev-task-refactor')
+            self.assertEqual(rev['branch'], 'feature-branch')
             self.assertEqual(rev['commit'], first)
             with self.assertRaisesRegex(ValueError, 'required branch missing is unavailable'):
                 release.fetch_source(str(remote), 'v0.3.5', cache, env, branch='missing')

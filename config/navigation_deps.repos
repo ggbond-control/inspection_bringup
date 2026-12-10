@@ -16,7 +16,6 @@ repositories:
   driver_ws/src/nav_bridge:
     type: git
     url: https://github.com/ggbond-control/nav_bridge.git
-    version: dev-task-refactor
 
   driver_ws/src/livox_ros_driver2:
     type: git

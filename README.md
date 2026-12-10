@@ -40,15 +40,6 @@ MAKEFLAGS=-j1 CMAKE_BUILD_PARALLEL_LEVEL=1 colcon build \
   --cmake-force-configure --cmake-args -DCMAKE_BUILD_TYPE=Release
 ```
 
-The task dependency manifest selects `dev-task-refactor` for both
-`inspection_task_hub` and `inspection_task_plugins`. To switch existing checkouts,
-run:
-
-```bash
-src/inspection_bringup/tools/build_inspection.sh --checkout dev-task-refactor \
-  --repo inspection_task_hub --repo inspection_task_plugins
-```
-
 The navigation dependency manifest fetches the `nav_bridge` repository.
 `tools/build_navigation.sh` selects the core, launch and chassis plugin
 packages for the configured model.

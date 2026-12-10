@@ -192,9 +192,8 @@ bash packaging/package.sh --component all \
   --cooperation-version 0.1.0 --cooperation-tag v0.1.0 -j1
 ```
 
-Build the task component independently. The catalog selects
-`dev-task-refactor` for TaskHub and its plugins and records their commit IDs in
-the release manifest. Other task repositories follow the requested tag policy.
+Build the task component independently. Task repositories follow the requested
+tag policy and their commit IDs are recorded in the release manifest.
 
 ```bash
 bash packaging/package.sh --component task --version 0.3.11 --tag v0.3.11 \
