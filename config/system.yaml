@@ -199,9 +199,6 @@ task_hub:
   # ["*"] 自动加载所有平台输出插件，["none"] 关闭，或填写插件类名列表。
   platform_sinks: ["*"]
   navigation_mode_service_name: /navigation_bringup/start
-  navigation_mode_parameter_name: mode
-  navigation_mode_nav_value: nav
-  navigation_mode_manual_value: manual
   navigation_mode_timeout_seconds: 60.0
   robot_work_state_topic: /task_hub/robot_work_state
   charge_command_timeout_seconds: 75.0

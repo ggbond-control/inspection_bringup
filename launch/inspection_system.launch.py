@@ -739,15 +739,6 @@ def launch_setup(context, *, include_cooperation=True):
         "navigation_mode_service_name": str(config_value(
             config, "task_hub", "navigation_mode_service_name", "/navigation_bringup/start"
         )),
-        "navigation_mode_parameter_name": str(config_value(
-            config, "task_hub", "navigation_mode_parameter_name", "mode"
-        )),
-        "navigation_mode_nav_value": str(config_value(
-            config, "task_hub", "navigation_mode_nav_value", "nav"
-        )),
-        "navigation_mode_manual_value": str(config_value(
-            config, "task_hub", "navigation_mode_manual_value", "manual"
-        )),
         "navigation_mode_timeout_seconds": ParameterValue(
             float(config_value(config, "task_hub", "navigation_mode_timeout_seconds", 60.0)),
             value_type=float,
