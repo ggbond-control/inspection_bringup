@@ -674,7 +674,8 @@ install_services() {
         sudo_run install -m 0644 "${tmp_dir}/systemd/${HARDWARE_SERVICE}" "${SYSTEMD_DIR}/${HARDWARE_SERVICE}"
         sudo_run systemctl disable --now \
           acoustic_monitor_agent.service \
-          light_manager_agent.service >/dev/null 2>&1 || true
+          light_manager_agent.service \
+          gas_monitor_pump_agent.service >/dev/null 2>&1 || true
         ;;
       cooperation)
         sudo_run install -m 0755 "${tmp_dir}/wrappers/run_inspection_cooperation.sh" "${INSTALL_DIR}/run_inspection_cooperation.sh"

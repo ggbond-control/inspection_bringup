@@ -758,6 +758,21 @@ class Configuration(unittest.TestCase):
         self.assertIn('start_process light_manager ', wrapper)
         self.assertIn('inspection-hardware.service', (output / 'enabled_services').read_text())
 
+    def test_x30_hardware_includes_gas_monitor_pump_agent(self):
+        self.robot(model='x30')
+        result = self.run_script('manage_inspection_services.sh', 'render')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = Path(result.stdout.strip())
+        self.addCleanup(shutil.rmtree, output)
+        wrapper = (output / 'wrappers/run_inspection_hardware.sh').read_text()
+        self.assertIn('start_process acoustic_monitor ', wrapper)
+        self.assertIn('start_process light_manager ', wrapper)
+        self.assertIn('start_process gas_monitor ', wrapper)
+        self.assertIn('run_gas_monitor_pump_agent.sh', wrapper)
+        unit = (output / 'systemd/inspection-hardware.service').read_text()
+        self.assertIn('gas_monitor_pump_agent.service', unit)
+        self.assertIn('RuntimeDirectory=acoustic_monitor light_manager gas_monitor', unit)
+
     def test_hardware_empty_or_all_disabled_requires_opt_in_to_report_error(self):
         for processes in ([], [{'enabled': False}]):
             with self.subTest(processes=processes):
