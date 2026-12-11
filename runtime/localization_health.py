@@ -82,6 +82,15 @@ class LocalizationHealth:
         with self.condition:
             return time.monotonic(), self.sample.source if self.sample else None
 
+    def sustained_loss(self, threshold_sec):
+        with self.condition:
+            sample = self.sample
+            now = time.monotonic()
+            if sample is None or now - sample.received_at > MAX_AGE:
+                return False, "no fresh /localization_health message"
+            lost = sample.loss_since is not None and now - sample.loss_since >= threshold_sec
+            return lost, sample.reason
+
     def wait(self, start=None):
         """Return usable, lost, or unconfirmed health for a task preparation."""
         deadline = time.monotonic() + WAIT_TIMEOUT

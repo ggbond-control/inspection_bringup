@@ -30,6 +30,7 @@ spec = importlib.util.spec_from_file_location('navigation_supervisor', ROOT / 'r
 supervisor = importlib.util.module_from_spec(spec)
 with patch.object(sys, 'path', [str(ROOT / 'runtime'), *sys.path]):
     spec.loader.exec_module(supervisor)
+from localization_health import HealthSample
 
 
 class InitialPose(unittest.TestCase):
@@ -219,6 +220,40 @@ class StartupOrdering(unittest.TestCase):
 
 
 class LocalizationRecovery(unittest.TestCase):
+    def test_monitor_stops_workers_only_after_fresh_sustained_slam_loss(self):
+        for sequence, received_at, loss_since, stop in (
+                (('slam',), 99.75, 75.0, True),
+                (('slam',), 99.0, 75.0, False),
+                (('slam',), 99.75, 75.1, False),
+                (('slam',), 99.75, None, False),
+                (('nav_bridge',), 99.75, 75.0, False)):
+            with self.subTest(sequence=sequence, received_at=received_at, loss_since=loss_since):
+                state_lock = threading.Lock()
+                shutdown_event = threading.Event()
+                health = supervisor.LocalizationHealth(None, shutdown_event)
+                health.sample = HealthSample('slam', 1, 3, 'tracking_imu_speed_exceeded',
+                                             received_at, loss_since)
+                node = SimpleNamespace(
+                    shutdown_event=shutdown_event, request_lock=threading.Lock(),
+                    state_lock=state_lock, in_progress=False, busy_reason='',
+                    current_state='nav', manual_profile='localized', active_config={},
+                    layer_sequence=Mock(return_value=()), mode_sequence=Mock(return_value=sequence),
+                    worker_alive=Mock(return_value=True), localization_health=health,
+                    stop_all_workers=Mock(side_effect=lambda: self.assertTrue(state_lock.locked())),
+                    refresh_state=Mock(), get_logger=Mock(return_value=Mock()))
+
+                with patch('localization_health.time.monotonic', return_value=100.0):
+                    supervisor.NavigationSupervisor.monitor_workers(node)
+                    if stop:
+                        supervisor.NavigationSupervisor.monitor_workers(node)
+                self.assertEqual(node.stop_all_workers.call_count, int(stop))
+                self.assertEqual(node.current_state, supervisor.STOPPED if stop else 'nav')
+                self.assertEqual(node.manual_profile, None if stop else 'localized')
+                self.assertEqual(node.active_config, None if stop else {})
+                self.assertFalse(node.in_progress)
+                self.assertEqual(node.busy_reason, '')
+                node.refresh_state.assert_not_called()
+
     def test_startup_checks_health_only_when_starting_slam(self):
         for sequence, health, expected in (
                 (('nav_bridge',), 'unconfirmed', True),

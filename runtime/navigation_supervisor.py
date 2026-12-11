@@ -40,6 +40,7 @@ NAV = "nav"
 ADD = "add"
 MANUAL_BRIDGE_ONLY = "bridge_only"
 MANUAL_LOCALIZED = "localized"
+SUSTAINED_LOCALIZATION_LOSS = 25.0
 MANUAL_WITHOUT_MAP_MODULES = ("nav_bridge",)
 MANUAL_MODULES = (
     "nav_bridge",
@@ -875,8 +876,19 @@ class NavigationSupervisor(Node):
                 self.active_config, self.current_state, self.manual_profile, "navigation"
             ) if self.active_config is not None and self.current_state != STOPPED else ()
             missing_extensions = tuple(name for name in expected_extensions if not self.worker_alive(name))
+            slam_running = (
+                self.active_config is not None and self.current_state != STOPPED and
+                "slam" in self.mode_sequence(
+                    self.active_config, self.current_state, self.manual_profile
+                )
+            )
+            sustained_loss, loss_reason = (
+                self.localization_health.sustained_loss(SUSTAINED_LOCALIZATION_LOSS)
+                if slam_running else (False, "")
+            )
             needs_cleanup = (
-                (not base_alive and (self.current_state != STOPPED or any(self.worker_alive(name) for name in NAV_EXTENSION_MODULES)))
+                sustained_loss
+                or (not base_alive and (self.current_state != STOPPED or any(self.worker_alive(name) for name in NAV_EXTENSION_MODULES)))
                 or bool(missing_extensions)
             )
             if not needs_cleanup:
@@ -887,7 +899,17 @@ class NavigationSupervisor(Node):
         try:
             with self.state_lock:
                 previous_state = self.current_state
-                self.refresh_state()
+                if sustained_loss:
+                    try:
+                        self.stop_all_workers()
+                    except RuntimeError as exc:
+                        self.get_logger().error(f"could not stop navigation workers after localization loss: {exc}")
+                        return
+                    self.current_state = STOPPED
+                    self.manual_profile = None
+                    self.active_config = None
+                else:
+                    self.refresh_state()
         finally:
             with self.request_lock:
                 self.in_progress = False
@@ -895,7 +917,12 @@ class NavigationSupervisor(Node):
 
         if previous_state == self.current_state:
             return
-        if not base_alive:
+        if sustained_loss:
+            self.get_logger().error(
+                f"localization remained unavailable for at least {SUSTAINED_LOCALIZATION_LOSS:.0f}s "
+                f"({loss_reason}); navigation workers stopped"
+            )
+        elif not base_alive:
             self.get_logger().error(
                 "base localization worker exited; navigation state changed to stopped"
             )
